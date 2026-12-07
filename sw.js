@@ -1,8 +1,10 @@
 /* 서비스 워커: 오프라인 사용. 정적 파일을 고치면 CACHE_VERSION 을 올려 주세요. */
-const CACHE_VERSION = 'nv-v1';
+const CACHE_VERSION = 'nv-v2';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/sample.js', 'js/analyzer.js', 'js/engine.js', 'js/app.js',
+  'manual.html', 'js/sample.js', 'js/analyzer.js', 'js/engine.js', 'js/readers.js', 'js/zipread.js', 'js/app.js',
+  'js/readers-pdf.js', 'js/readers-hwp.js', 'js/vendor/fflate.min.js', 'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
+  'manual-img/script.png', 'manual-img/library.png',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
 self.addEventListener('install', (e) => {

@@ -134,14 +134,11 @@
     var out = '', i = 0, n = u8.length;
     while (i + 2 <= n) {
       var ch = u16(u8, i);
-      if (ch === 0) { i += 2; continue; }
-      if (ch < 32) {
-        if (ch === 10 || ch === 13) out += '\n';
-        i += 16; /* 인라인 컨트롤 8 wchar */
-        continue;
-      }
-      out += String.fromCharCode(ch);
-      i += 2;
+      if (ch >= 32) { out += String.fromCharCode(ch); i += 2; continue; }
+      if (ch === 10 || ch === 13) { out += '\n'; i += 2; continue; }
+      if (ch === 0 || (ch >= 24 && ch <= 31)) { i += 2; continue; }  /* 1 wchar 컨트롤 */
+      if (ch === 9) out += ' ';
+      i += 16;  /* 인라인/확장 컨트롤은 8 wchar */
     }
     return out.replace(/\u0000/g, '').trim();
   }
