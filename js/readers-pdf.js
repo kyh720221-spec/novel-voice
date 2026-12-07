@@ -60,10 +60,10 @@
     pages.forEach(function (p) {
       var h = p.height || 800, ls = p.lines;
       ls.slice(0, 2).forEach(function (l) {
-        if (l.y > h * 0.80) { var k = normalizeHeader(l.text); top[k] = (top[k] || 0) + 1; }
+        if (l.y > h * 0.955 && l.text.length <= 120) { var k = normalizeHeader(l.text); top[k] = (top[k] || 0) + 1; }
       });
       ls.slice(-2).forEach(function (l) {
-        if (l.y < h * 0.20) { var k = normalizeHeader(l.text); bot[k] = (bot[k] || 0) + 1; }
+        if (l.y < h * 0.045 && l.text.length <= 120) { var k = normalizeHeader(l.text); bot[k] = (bot[k] || 0) + 1; }
       });
     });
     var drop = {};
@@ -87,8 +87,6 @@
       if (!cur) { cur = t; return; }
       if (/[.!?…。！？」』”")\]]$/.test(cur) || /^["“「『(]/.test(t) || (/^「/.test(t))) {
         paras.push(cur); cur = t;
-      } else if (/[가-힣]$/.test(cur) && /^[가-힣“「『]/.test(t)) {
-        cur += t;
       } else {
         cur += ' ' + t;
       }
@@ -121,7 +119,9 @@
         });
         if (!has) throw NV.FormatError('scanned-pdf');
         dropRepeats(pages);
-        return pages.map(function (p) { return joinLines(p.lines); }).filter(Boolean).join('\n\n').trim();
+        var all = [];
+        pages.forEach(function (p) { all = all.concat(p.lines); });
+        return joinLines(all).trim();
       });
     });
   };

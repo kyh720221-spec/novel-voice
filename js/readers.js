@@ -110,66 +110,68 @@
   }
 
   function rtfToText(buf) {
-    var s = typeof buf === 'string' ? buf : new TextDecoder('latin1').decode(buf instanceof Uint8Array ? buf : new Uint8Array(buf));
-    if (!/^\s*\{\s*\\rtf/i.test(s)) {
-      /* 혹시 UTF-8로 들어온 경우 */
-      s = typeof buf === 'string' ? buf : decodeBytes(buf);
+    var u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    var s = new TextDecoder('latin1').decode(u8);
+    var IGN = { fonttbl: 1, colortbl: 1, stylesheet: 1, info: 1, pict: 1, object: 1, header: 1, footer: 1, themedata: 1, colorschememapping: 1, datastore: 1, latentstyles: 1, listtable: 1, listoverridetable: 1, rsidtbl: 1, generator: 1 };
+    var out = '', i = 0, n = s.length;
+    var stack = [], skip = false, uc = 1, bytes = [];
+    function flushBytes() {
+      if (!bytes.length) return;
+      var t;
+      try { t = new TextDecoder('euc-kr').decode(new Uint8Array(bytes)); } catch (e) { t = String.fromCharCode.apply(null, bytes); }
+      if (!skip) out += t;
+      bytes = [];
     }
-    var out = '', i = 0, n = s.length, dest = 0, skip = 0;
     function isLetter(c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
     while (i < n) {
       var c = s.charAt(i);
-      if (skip && c !== '{' && c !== '}' && c !== '\\') { i++; continue; }
+      if (c === '{') { flushBytes(); stack.push({ skip: skip, uc: uc }); i++; continue; }
+      if (c === '}') { flushBytes(); var top = stack.pop(); if (top) { skip = top.skip; uc = top.uc; } i++; continue; }
       if (c === '\\') {
-        if (s.charAt(i + 1) === '\\') { if (!skip && dest === 0) out += '\\'; i += 2; continue; }
-        if (s.charAt(i + 1) === '{') { if (!skip && dest === 0) out += '{'; i += 2; continue; }
-        if (s.charAt(i + 1) === '}') { if (!skip && dest === 0) out += '}'; i += 2; continue; }
-        if (s.charAt(i + 1) === "'") {
-          var hex = s.substr(i + 2, 2);
-          if (!skip && dest === 0 && /[0-9a-fA-F]{2}/.test(hex)) {
-            out += String.fromCharCode(parseInt(hex, 16));
-          }
+        var nx = s.charAt(i + 1);
+        if (nx === '\\' || nx === '{' || nx === '}') { flushBytes(); if (!skip) out += nx; i += 2; continue; }
+        if (nx === "'") {
+          var hx = s.substr(i + 2, 2);
+          if (/^[0-9a-fA-F]{2}$/.test(hx)) bytes.push(parseInt(hx, 16));
           i += 4; continue;
         }
+        if (nx === '*') { skip = true; i += 2; continue; }
+        if (nx === '~') { flushBytes(); if (!skip) out += ' '; i += 2; continue; }
+        if (nx === '-' || nx === '_') { i += 2; continue; }
+        flushBytes();
         i++;
         var word = '';
         while (i < n && isLetter(s.charAt(i))) { word += s.charAt(i); i++; }
-        var num = '', neg = '';
+        var neg = '', num = '';
         if (s.charAt(i) === '-') { neg = '-'; i++; }
         while (i < n && s.charAt(i) >= '0' && s.charAt(i) <= '9') { num += s.charAt(i); i++; }
         if (s.charAt(i) === ' ') i++;
+        if (!word) { continue; }
+        if (IGN[word]) { skip = true; continue; }
+        if (word === 'uc' && num) { uc = parseInt(num, 10); continue; }
         if (word === 'bin' && num) { i += parseInt(num, 10) || 0; continue; }
         if (word === 'u' && num) {
-          var cp = parseInt(neg + num, 10);
-          if (cp < 0) cp += 65536;
-          if (!skip && dest === 0 && cp) out += String.fromCharCode(cp);
-          /* 다음 대체 문자 하나 건너뜀 (\'hh 또는 한 글자) */
-          if (s.charAt(i) === '\\' && s.charAt(i + 1) === "'") i += 4;
-          else if (s.charAt(i) !== '\\' && s.charAt(i) !== '{' && s.charAt(i) !== '}') i++;
+          var cp = parseInt(neg + num, 10); if (cp < 0) cp += 65536;
+          if (!skip) out += String.fromCharCode(cp);
+          var k = uc;
+          while (k > 0 && i < n) {   /* 대체 문자 건너뜀 */
+            if (s.charAt(i) === '\\' && s.charAt(i + 1) === "'") i += 4;
+            else if (s.charAt(i) !== '\\' && s.charAt(i) !== '{' && s.charAt(i) !== '}') i++;
+            else break;
+            k--;
+          }
           continue;
         }
-        if (word === 'par' || word === 'line' || word === 'page' || word === 'pard') {
-          if (!skip && dest === 0) out += '\n';
-        }
-        if (word === 'tab' && !skip && dest === 0) out += ' ';
-        if (word === 'fonttbl' || word === 'colortbl' || word === 'stylesheet' || word === 'info' || word === 'pict' || word === 'object' || word === '*') {
-          /* 목적지 그룹은 '}' 까지 건너뛰기 — dest 카운터로 처리 */
-          skip++;
-        }
+        if (!skip && (word === 'par' || word === 'line' || word === 'sect' || word === 'page')) out += '\n';
+        else if (!skip && word === 'tab') out += ' ';
         continue;
       }
-      if (c === '{') { dest++; i++; continue; }
-      if (c === '}') {
-        dest--; if (dest < 0) dest = 0;
-        if (skip) skip--;
-        i++; continue;
-      }
       if (c === '\r' || c === '\n') { i++; continue; }
-      if (!skip && dest <= 1) { /* 최상위 그룹 안 본문 */
-        if (dest === 0 || dest === 1) out += c;
-      }
+      flushBytes();
+      if (!skip) out += c;
       i++;
     }
+    flushBytes();
     return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
