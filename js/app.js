@@ -799,6 +799,7 @@
     showProg(false);
     if (s.episodes.length && !s.cast[NARRATOR]) ensureCast(s, NARRATOR);
     s.kind = s.episodes.length > 1 ? 'series' : (s.kind || 'series');
+    if (!s.episodes.some(function (x) { return x.id === s.lastEpisodeId; })) { s.lastEpisodeId = s.episodes[0] && s.episodes[0].id; s.lastPos = 0; }
     s.updated = Date.now();
     var msg = added + '화를 넣었어요.';
     if (opts.skipped) msg += ' 지원하지 않는 파일 ' + opts.skipped + '개는 건너뛰었어요.';
@@ -849,6 +850,7 @@
     s.episodes = [];
     var n = await addEpisodesFromItems(s, items, { skipped: extraSkip, replaceEmpty: true, progTitle: '시리즈를 만드는 중…' });
     if (!s.episodes.length) { toast('회차를 만들지 못했어요.'); return; }
+    s.lastEpisodeId = s.episodes[0].id; s.lastPos = 0; s.finished = false;
     state.series.push(s);
     state.currentSeriesId = s.id;
     state.currentEpisodeId = s.episodes[0].id;
@@ -947,6 +949,7 @@
     if (s.lastPos > 0) return true;
     return s.lastEpisodeId && s.lastEpisodeId !== s.episodes[0].id;
   }
+  var expanded = {};
   function renderLibrary() {
     $('libList').innerHTML = state.series.map(function (s, si) {
       var isCur = s.id === state.currentSeriesId;
@@ -954,7 +957,8 @@
       var resume = canResume(s);
       var last = s.episodes.filter(function (e) { return e.id === s.lastEpisodeId; })[0];
       var sub = seriesProgress(s) + ' · ' + whenStr(s.updated) + (resume && last ? ' · 마지막: ' + last.title + (s.lastPos ? ' ' + (s.lastPos + 1) + '줄' : '') : '');
-      var eps = s.episodes.map(function (e, ei) {
+      var open = expanded[s.id] !== undefined ? expanded[s.id] : isCur;
+      var eps = !open ? '' : s.episodes.map(function (e, ei) {
         var cur = isCur && e.id === state.currentEpisodeId;
         return '<div class="ep' + (cur ? ' cur' : '') + '" data-eid="' + e.id + '">' +
           '<div class="move"><button type="button" class="b-eup" ' + (ei === 0 ? 'disabled' : '') + ' aria-label="위로">▲</button>' +
@@ -974,6 +978,7 @@
         '<button type="button" class="btn secondary small b-ren">이름 바꾸기</button>' +
         '<button type="button" class="btn secondary small b-add">＋ 회차 추가</button>' +
         '<button type="button" class="btn secondary small b-bulk">📂 회차 여러 개 추가</button>' +
+        '<button type="button" class="btn secondary small b-tog">' + (open ? '회차 접기 ▴' : '회차 ' + s.episodes.length + '개 보기 ▾') + '</button>' +
         '<button type="button" class="btn secondary small b-one">⬇️</button>' +
         '<button type="button" class="btn danger small b-del">삭제</button></div>' +
         '<div class="eps">' + eps + '</div></div>';
@@ -1101,6 +1106,10 @@
       $('bulkInput').value = '';
       $('bulkInput').click();
       return;
+    }
+    if (e.target.closest('.b-tog') && !epEl) {
+      var cur0 = expanded[s.id] !== undefined ? expanded[s.id] : (s.id === state.currentSeriesId);
+      expanded[s.id] = !cur0; renderLibrary(); return;
     }
     if (e.target.closest('.b-one') && !epEl) {
       download((s.title || '시리즈') + '.json', exportPayload([s]));
