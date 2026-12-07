@@ -17,17 +17,18 @@
 <body>
 <header class="top">
   <div class="brand"><span class="logo">🎙️</span><div><h1>소설 낭독</h1><p id="workTitleTop">캐릭터별 목소리</p></div></div>
-  <button class="ghost" id="btnHelp" type="button" aria-label="도움말">❓ 도움말</button>
+  <a class="ghost" id="btnManualTop" href="manual.html">📖 설명서</a>
 </header>
 
 <main id="main">
   <!-- 입력 -->
   <section id="tab-input" class="tab" hidden>
     <div class="card">
-      <label class="lbl" for="titleInput">작품 제목</label>
+      <p class="seriesline" id="inputSeriesLine"></p>
+      <label class="lbl" for="titleInput">회차 제목</label>
       <input id="titleInput" type="text" placeholder="예: 1화" maxlength="80">
       <label class="lbl" for="textInput">소설 본문</label>
-      <textarea id="textInput" rows="12" placeholder="여기에 소설 본문을 붙여 넣으세요.&#10;따옴표(&quot; &quot;, “ ”, 「 」) 안의 글은 대사로 인식합니다."></textarea>
+      <textarea id="textInput" rows="12" placeholder="여기에 소설 본문을 붙여 넣으세요.&#10;따옴표(&quot; &quot;, “ ”, 「 」) 안의 글은 대사로 인식합니다.&#10;화자가 잘 맞게 하려면 ‘하윤이 말했다’처럼 이름과 말하기 동사를 적어 주세요."></textarea>
       <div class="row wrap">
         <label class="btn secondary" for="fileInput">📂 .txt 파일 열기</label>
         <input id="fileInput" type="file" accept=".txt,text/plain" hidden>
@@ -36,6 +37,7 @@
       </div>
       <button class="btn primary big" id="btnAnalyze" type="button">🔍 분석하고 대본 만들기</button>
       <p class="hint">분석은 기기 안에서만 이뤄지고 어디로도 전송되지 않아요. 화자·감정 추정은 완벽하지 않으니 ‘대본’ 탭에서 고쳐 주세요.</p>
+      <p class="hint"><a href="manual.html">📖 사용설명서 보기</a> — 시리즈로 모아 읽기, 홈 화면에 추가, 목소리가 안 날 때 해결법까지 모아 두었어요.</p>
     </div>
   </section>
 
@@ -48,6 +50,9 @@
     </div>
     <div id="scriptWrap">
       <div class="row wrap scriptbar">
+        <label class="epick">회차
+          <select id="epSelect" aria-label="회차 선택"></select>
+        </label>
         <span class="muted" id="scriptInfo"></span>
         <label class="chk"><input type="checkbox" id="chkFollow" checked> 따라가며 스크롤</label>
       </div>
@@ -58,6 +63,7 @@
   <!-- 배역 -->
   <section id="tab-cast" class="tab" hidden>
     <div class="card note" id="voiceNote" hidden></div>
+    <p class="hint" id="castHint">이 시리즈의 모든 회차가 같은 배역(목소리)을 써요. 새 회차에 나온 인물은 자동으로 더해져요.</p>
     <div id="castList"></div>
     <p class="hint">목소리가 한 가지뿐인 기기에서도 인물마다 높낮이·속도를 다르게 설정해 구분할 수 있어요.</p>
   </section>
@@ -66,12 +72,13 @@
   <section id="tab-emotion" class="tab" hidden>
     <div class="card">
       <h2>감정별 말투</h2>
-      <p class="hint">각 인물의 기본 값에 곱해지는 배율이에요. 1.00이 그대로예요.</p>
+      <p class="hint">이 시리즈의 모든 회차에 적용돼요. 각 인물의 기본 값에 곱해지는 배율이며, 1.00이 그대로예요.</p>
       <div id="emoList"></div>
       <button class="btn secondary" id="btnEmoReset" type="button">감정 설정 초기화</button>
     </div>
     <div class="card">
       <h2>쉼(휴지)</h2>
+      <p class="hint">쉬는 시간은 모든 작품에 공통으로 적용돼요.</p>
       <div class="slider"><label for="paLine">줄과 줄 사이</label><input id="paLine" type="range" min="0" max="1500" step="50"><output id="paLineV"></output></div>
       <div class="slider"><label for="paSen">문장 사이</label><input id="paSen" type="range" min="0" max="800" step="25"><output id="paSenV"></output></div>
       <div class="slider"><label for="paEll">말줄임표(…)에서</label><input id="paEll" type="range" min="0" max="1500" step="50"><output id="paEllV"></output></div>
@@ -82,12 +89,24 @@
   <section id="tab-library" class="tab" hidden>
     <div class="card">
       <div class="row wrap">
-        <button class="btn primary" id="btnNewWork" type="button">＋ 새 작품</button>
+        <button class="btn primary" id="btnNewSeries" type="button">＋ 새 시리즈</button>
+        <button class="btn secondary" id="btnNewWork" type="button">＋ 단편</button>
+        <label class="btn secondary" id="lblFolder" for="folderInput">📁 폴더 통째로 넣기</label>
+        <input id="folderInput" type="file" webkitdirectory multiple hidden>
+        <label class="btn secondary" for="zipInput">📦 .zip 파일로 넣기</label>
+        <input id="zipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
         <button class="btn secondary" id="btnExport" type="button">⬇️ 전체 내보내기(JSON)</button>
         <label class="btn secondary" for="importInput">⬆️ 가져오기</label>
         <input id="importInput" type="file" accept=".json,application/json" hidden>
       </div>
-      <p class="hint">작품은 이 기기의 브라우저에만 저장돼요. 기기를 바꿀 때는 내보내기/가져오기를 사용하세요.</p>
+      <p class="hint" id="folderHint">시리즈와 단편은 이 기기의 브라우저에만 저장돼요. 기기를 바꿀 때는 내보내기/가져오기를 사용하세요. 배역(목소리)은 시리즈 안에서 모든 회차가 함께 써요. 폴더를 통째로 넣거나, 휴대폰에서는 폴더를 압축한 .zip 파일을 넣으면 회차가 한 시리즈로 만들어져요.</p>
+      <p class="hint" id="folderUnsupported" hidden>이 브라우저에서는 폴더를 바로 열 수 없어요. 대신 폴더를 압축한 <b>.zip 파일로 넣기</b>를 사용해 주세요. 방법은 <a href="manual.html#folder">사용설명서</a>에 있어요.</p>
+    </div>
+    <input id="bulkInput" type="file" accept=".txt,text/plain" multiple hidden>
+    <div id="importProg" class="importprog" hidden>
+      <div class="ttl" id="importTtl">파일을 넣는 중…</div>
+      <div class="bar"><span id="importBar"></span></div>
+      <div class="msg" id="importMsg">0 / 0</div>
     </div>
     <div id="libList"></div>
   </section>
@@ -96,13 +115,16 @@
   <section id="tab-help" class="tab" hidden>
     <div class="card prose">
       <button class="btn secondary" type="button" data-goto="script">← 돌아가기</button>
+      <p><a class="btn primary" href="manual.html">📖 사용설명서 보기</a></p>
+      <p class="hint">처음 시작하기, 시리즈로 모아 읽기, 홈 화면에 추가, 문제가 생겼을 때의 해결법을 단계별로 모았어요.</p>
       <h2>사용 방법</h2>
       <ol>
+        <li><b>서재</b>: ‘＋ 새 시리즈’로 작품을 묶거나 ‘＋ 단편’으로 짧은 글을 만들어요. 회차는 ‘회차 여러 개 추가’로 .txt 파일을 한 번에 넣을 수 있어요.</li>
         <li><b>입력</b>: 본문을 붙여 넣거나 .txt 파일을 열고 ‘분석하고 대본 만들기’를 누르세요.</li>
-        <li><b>대본</b>: 줄마다 화자와 감정이 표시돼요. 드롭다운으로 바로 고칠 수 있고, 줄을 누르면 그 줄부터 읽어요.</li>
-        <li><b>배역</b>: 인물마다 목소리·높낮이·속도·음량을 정하고 ‘미리듣기’로 확인하세요. 남성/여성/아이/노인 프리셋도 있어요.</li>
-        <li><b>감정</b>: 기쁨·슬픔·분노 같은 감정이 말투를 어떻게 바꿀지 조절해요.</li>
-        <li><b>서재</b>: 여러 작품을 저장하고 JSON으로 백업·복원해요.</li>
+        <li><b>대본</b>: 줄마다 화자와 감정이 표시돼요. 드롭다운으로 바로 고칠 수 있고, 줄을 누르면 그 줄부터 읽어요. 위쪽 회차 메뉴로 화를 바꿀 수 있어요.</li>
+        <li><b>배역</b>: 인물마다 목소리·높낮이·속도·음량을 정하고 ‘미리듣기’로 확인하세요. 남성/여성/아이/노인 프리셋도 있어요. 같은 시리즈의 모든 회차에 적용돼요.</li>
+        <li><b>감정</b>: 기쁨·슬픔·분노 같은 감정이 말투를 어떻게 바꿀지 조절해요. 이 또한 시리즈 공통이에요.</li>
+        <li><b>재생</b>: ‘다음 화 이어 듣기’가 켜져 있으면 한 화가 끝난 뒤 다음 화 제목을 알리고 이어서 읽어요. 서재의 ‘이어 듣기’로 마지막 위치부터 이을 수 있어요.</li>
       </ol>
       <h2>목소리 품질에 대해</h2>
       <ul>
@@ -120,12 +142,18 @@
         <li>홈 화면에 추가(설치)하면 앱처럼 쓸 수 있고, 한 번 열어 두면 오프라인에서도 열려요.</li>
       </ul>
       <h2>화자·감정 추정의 한계</h2>
-      <p>‘철수가 말했다’처럼 지문에 이름이 있으면 잘 맞고, 지문이 없는 대사는 번갈아 말하는 규칙으로 추정해서 틀릴 수 있어요. 감정도 단어·문장부호로 짐작할 뿐이에요. 틀린 줄은 대본 탭에서 직접 고치세요.</p>
+      <p>‘철수가 말했다’처럼 지문에 이름이 있으면 잘 맞고, 지문이 없는 대사는 번갈아 말하는 규칙으로 추정해서 틀릴 수 있어요. 감정도 단어·문장부호로 짐작할 뿐이에요. 틀린 줄은 대본 탭에서 직접 고치세요. 자세히 보려면 <a href="manual.html">사용설명서</a>를 열어 주세요.</p>
     </div>
   </section>
 </main>
 
 <div id="player" class="player" hidden>
+  <div class="prow">
+    <label class="epick">회차
+      <select id="pEpSelect" aria-label="회차 선택"></select>
+    </label>
+    <label class="chk"><input type="checkbox" id="chkContinue" checked> 다음 화 이어 듣기</label>
+  </div>
   <div class="now" id="nowText">대본이 없어요</div>
   <div class="ctrls">
     <button type="button" id="pPrev" aria-label="이전 줄">⏮</button>
@@ -148,11 +176,18 @@
   <button type="button" data-tab="emotion"><span>🎚️</span>감정</button>
   <button type="button" data-tab="library"><span>📚</span>서재</button>
 </nav>
+<div id="announce" class="announce" hidden>
+  <div class="kicker" id="announceKicker">다음 화</div>
+  <div class="ttl" id="announceTitle"></div>
+</div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="js/sample.js"></script>
 <script src="js/analyzer.js"></script>
 <script src="js/engine.js"></script>
+<script src="js/readers.js"></script>
+<script src="js/vendor/fflate.min.js"></script>
+<script src="js/zipread.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

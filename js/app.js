@@ -5,9 +5,9 @@
   var NARRATOR = NV.NARRATOR, UNKNOWN = NV.UNKNOWN, EMOTIONS = NV.EMOTIONS;
   var LS_KEY = 'novelvoice.v1';
   var IS_ANDROID = /Android/i.test(navigator.userAgent);
+  var IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent);
   var engine = NV.engines.current;
 
-  /* ---------- 기본값 ---------- */
   var DEFAULT_EMO = {
     '기본':   { pitch: 1.00, rate: 1.00, volume: 1.00 },
     '기쁨':   { pitch: 1.12, rate: 1.08, volume: 1.05 },
@@ -30,7 +30,7 @@
     '의문': '정말 그렇게 생각하는 거야?',
     '망설임': '그게… 저… 말하기가 좀…'
   };
-  var PALETTE = [ // 인물별 기본 높낮이/속도 (목소리가 하나뿐이어도 구분되게)
+  var PALETTE = [
     { pitch: 1.00, rate: 1.00 }, { pitch: 1.22, rate: 1.05 }, { pitch: 0.78, rate: 0.95 },
     { pitch: 1.45, rate: 1.10 }, { pitch: 0.62, rate: 0.88 }, { pitch: 1.08, rate: 0.92 },
     { pitch: 0.90, rate: 1.10 }, { pitch: 1.35, rate: 0.95 }
@@ -45,95 +45,211 @@
   var VOICE_KO = { SunHi: '선히', InJoon: '인준', Hyunsu: '현수', Heami: '해미', Yuna: '유나', Seoyeon: '서연', Sora: '소라', Jimin: '지민', Minsu: '민수', Narae: '나래' };
   var FEMALE_RE = /sunhi|heami|yuna|seoyeon|sora|jimin|narae|female|여/i;
   var MALE_RE = /injoon|hyunsu|minsu|male|남/i;
+  var SKIP_FILE = /(?:^|\/)(?:__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(?:\/|$)/i;
 
-  /* ---------- 상태/저장 ---------- */
-  var state = { works: [], currentId: null, settings: defaultSettings() };
+  var state = { version: 2, series: [], currentSeriesId: null, currentEpisodeId: null, settings: defaultSettings() };
   var saveTimer = null;
+  var bulkTargetId = null;
+
   function defaultSettings() {
     return { speed: 1, linePause: 350, sentencePause: 150, ellipsisPause: 500, emotions: clone(DEFAULT_EMO) };
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  function uid() { return 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function uid(p) { return (p || 'id') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function defaultEmotions() { return clone(DEFAULT_EMO); }
+
+  function newEpisode(title) {
+    return { id: uid('e'), title: title || '1화', text: '', lines: [], pos: 0, edited: false, created: Date.now(), updated: Date.now() };
+  }
+  function newSeries(title, opts) {
+    opts = opts || {};
+    var ep = opts.episode || newEpisode(opts.episodeTitle || '1화');
+    return {
+      id: uid('s'),
+      title: title || '새 시리즈',
+      kind: opts.kind || 'series',
+      episodes: [ep],
+      cast: {},
+      emotions: defaultEmotions(),
+      continueNext: true,
+      lastEpisodeId: ep.id,
+      lastPos: 0,
+      finished: false,
+      created: Date.now(),
+      updated: Date.now()
+    };
+  }
+  function workToSeries(w, emo) {
+    var title = (w && w.title) || '제목 없음';
+    var ep = {
+      id: w.id || uid('e'),
+      title: /화$/.test(title) ? title : '1화',
+      text: w.text || '',
+      lines: w.lines || [],
+      pos: w.pos || 0,
+      edited: !!w.edited,
+      created: w.created || Date.now(),
+      updated: w.updated || Date.now()
+    };
+    var s = {
+      id: uid('s'),
+      title: title,
+      kind: 'oneshot',
+      episodes: [ep],
+      cast: w.cast || {},
+      emotions: clone(emo || defaultEmotions()),
+      continueNext: true,
+      lastEpisodeId: ep.id,
+      lastPos: ep.pos || 0,
+      finished: false,
+      created: w.created || Date.now(),
+      updated: w.updated || Date.now()
+    };
+    if (!s.cast[NARRATOR]) ensureCast(s, NARRATOR);
+    return s;
+  }
+  function mergeSettings(src) {
+    var d = defaultSettings();
+    state.settings = Object.assign(d, src || {});
+    state.settings.emotions = Object.assign(clone(DEFAULT_EMO), (src && src.emotions) || {});
+  }
+  function migrateV1(s) {
+    mergeSettings(s.settings);
+    var emo = state.settings.emotions;
+    state.series = (s.works || []).map(function (w) { return workToSeries(w, emo); });
+    state.currentSeriesId = null;
+    state.currentEpisodeId = null;
+    state.series.forEach(function (ser) {
+      ser.episodes.forEach(function (ep) {
+        if (s.currentId && ep.id === s.currentId) {
+          state.currentSeriesId = ser.id;
+          state.currentEpisodeId = ep.id;
+        }
+      });
+    });
+  }
   function load() {
     try {
       var raw = localStorage.getItem(LS_KEY);
       if (raw) {
         var s = JSON.parse(raw);
-        if (s && Array.isArray(s.works)) {
-          state.works = s.works; state.currentId = s.currentId;
-          var d = defaultSettings();
-          state.settings = Object.assign(d, s.settings || {});
-          state.settings.emotions = Object.assign(clone(DEFAULT_EMO), (s.settings && s.settings.emotions) || {});
+        if (s && (s.version >= 2) && Array.isArray(s.series)) {
+          state.version = 2;
+          state.series = s.series;
+          state.currentSeriesId = s.currentSeriesId;
+          state.currentEpisodeId = s.currentEpisodeId;
+          mergeSettings(s.settings);
+        } else if (s && Array.isArray(s.works)) {
+          migrateV1(s);
+          state.version = 2;
         }
       }
     } catch (e) { console.warn('불러오기 실패', e); }
-    if (!state.works.length) { var w = newWork('새 작품'); state.works.push(w); state.currentId = w.id; }
-    if (!work()) state.currentId = state.works[0].id;
+    ensureCurrent();
   }
-  function save() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveNow, 250);
+  function ensureCurrent() {
+    if (!state.series.length) {
+      var s = newSeries('새 작품', { kind: 'oneshot' });
+      state.series.push(s);
+      state.currentSeriesId = s.id;
+      state.currentEpisodeId = s.episodes[0].id;
+    }
+    if (!series()) {
+      state.currentSeriesId = state.series[0].id;
+      state.currentEpisodeId = state.series[0].episodes[0].id;
+    }
+    if (!work()) {
+      var s2 = series();
+      state.currentEpisodeId = s2.episodes[0].id;
+    }
+    var cur = series();
+    if (cur && !cur.emotions) cur.emotions = defaultEmotions();
+    if (cur && !cur.cast) cur.cast = {};
   }
+  function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
   function saveNow() {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
-    catch (e) { toast('저장 공간이 부족해요. 서재에서 내보내기 후 정리해 주세요.'); }
+    try {
+      state.version = 2;
+      localStorage.setItem(LS_KEY, JSON.stringify(state));
+    } catch (e) { toast('저장 공간이 부족해요. 서재에서 내보내기 후 정리해 주세요.'); }
   }
   window.addEventListener('pagehide', saveNow);
-  function newWork(title) {
-    return { id: uid(), title: title || '새 작품', text: '', lines: [], cast: {}, pos: 0, created: Date.now(), updated: Date.now() };
-  }
-  function work() { return state.works.filter(function (w) { return w.id === state.currentId; })[0]; }
-  function touch() { var w = work(); if (w) w.updated = Date.now(); save(); }
 
-  /* ---------- 유틸 ---------- */
+  function series() { return state.series.filter(function (s) { return s.id === state.currentSeriesId; })[0]; }
+  function work() {
+    var s = series();
+    if (!s) return null;
+    return s.episodes.filter(function (e) { return e.id === state.currentEpisodeId; })[0] || s.episodes[0];
+  }
+  function episodeIndex() {
+    var s = series(), e = work();
+    return s && e ? s.episodes.indexOf(e) : -1;
+  }
+  function touch() {
+    var e = work(), s = series(), now = Date.now();
+    if (e) e.updated = now;
+    if (s) s.updated = now;
+    save();
+  }
+  function remember() {
+    var s = series(), e = work();
+    if (!s || !e) return;
+    e.pos = player.idx;
+    s.lastEpisodeId = e.id;
+    s.lastPos = player.idx;
+    s.finished = false;
+    touch();
+  }
+
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmt2(v) { return Number(v).toFixed(2); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function yieldUI() { return new Promise(function (r) { setTimeout(r, 0); }); }
   var toastTimer;
   function toast(msg) {
     var t = $('toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2800);
   }
 
-  /* ---------- 배역 ---------- */
-  function castNames(w) { return Object.keys(w.cast).sort(function (a, b) { return w.cast[a].order - w.cast[b].order; }); }
-  function newCastEntry(w, name) {
-    var idx = Object.keys(w.cast).length;
+  /* ---------- 배역 (시리즈 공유) ---------- */
+  function castNames(s) { return Object.keys(s.cast || {}).sort(function (a, b) { return (s.cast[a].order || 0) - (s.cast[b].order || 0); }); }
+  function newCastEntry(s, name) {
+    var idx = Object.keys(s.cast).length;
     var n = name === NARRATOR ? 0 : name === UNKNOWN ? 2 : Math.max(1, idx);
     var pal = name === NARRATOR ? { pitch: 1.0, rate: 1.0 } : PALETTE[n % PALETTE.length];
     return { order: idx, voiceURI: '', pitch: pal.pitch, rate: pal.rate, volume: 0.9, preset: '' };
   }
-  function ensureCast(w, name) {
-    if (!w.cast[name]) w.cast[name] = newCastEntry(w, name);
-    return w.cast[name];
+  function ensureCast(s, name) {
+    if (!s.cast) s.cast = {};
+    if (!s.cast[name]) s.cast[name] = newCastEntry(s, name);
+    return s.cast[name];
   }
-  function rebuildCast(w) {
-    var old = w.cast || {};
-    w.cast = {};
-    var names = [NARRATOR];
-    var seen = {}; seen[NARRATOR] = 1;
-    w.lines.forEach(function (l) { if (!seen[l.speaker]) { seen[l.speaker] = 1; names.push(l.speaker); } });
-    names.forEach(function (n) {
-      if (old[n]) { w.cast[n] = old[n]; w.cast[n].order = Object.keys(w.cast).length - 1; }
-      else ensureCast(w, n);
-    });
-    Object.keys(old).forEach(function (n) { // 기존에 있던 인물은 줄이 없어도 유지
-      if (!w.cast[n]) { w.cast[n] = old[n]; w.cast[n].order = Object.keys(w.cast).length - 1; }
-    });
+  function mergeCast(s, lines) {
+    if (!s.cast) s.cast = {};
+    ensureCast(s, NARRATOR);
+    (lines || []).forEach(function (l) { if (l.speaker) ensureCast(s, l.speaker); });
   }
   function colorOf(name) {
-    var w = work(); var o = w && w.cast[name] ? w.cast[name].order : 0;
+    var s = series(); var o = s && s.cast[name] ? s.cast[name].order : 0;
     return COLORS[o % COLORS.length];
   }
-  function countLines(w, name) { return w.lines.filter(function (l) { return l.speaker === name; }).length; }
+  function countLines(s, name) {
+    var n = 0;
+    (s.episodes || []).forEach(function (ep) {
+      (ep.lines || []).forEach(function (l) { if (l.speaker === name) n++; });
+    });
+    return n;
+  }
+  function renameSpeaker(s, from, to) {
+    s.episodes.forEach(function (ep) {
+      (ep.lines || []).forEach(function (l) { if (l.speaker === from) l.speaker = to; });
+    });
+  }
 
   /* ---------- 음성 ---------- */
   var voices = [];
-  function refreshVoices() {
-    voices = engine.getVoices();
-    renderCastIfVisible();
-  }
+  function refreshVoices() { voices = engine.getVoices(); renderCastIfVisible(); fillEpSelects(); }
   function isKo(v) { return /^ko([-_]|$)/i.test(v.lang || '') || /korean|한국/i.test(v.name || ''); }
   function isNatural(v) { return /natural/i.test(v.name || ''); }
   function koVoices() {
@@ -152,7 +268,7 @@
   }
   function genderOf(v) { var n = v.name || ''; return FEMALE_RE.test(n) ? 'f' : MALE_RE.test(n) ? 'm' : ''; }
   function resolveVoice(name) {
-    var w = work(); var c = w && w.cast[name];
+    var s = series(); var c = s && s.cast[name];
     if (c && c.voiceURI) {
       var v = voices.filter(function (x) { return x.voiceURI === c.voiceURI; })[0];
       if (v) return v;
@@ -164,8 +280,9 @@
     return list[idx % list.length];
   }
   function paramsFor(name, emotion, speedMul) {
-    var w = work(); var c = (w && w.cast[name]) || { pitch: 1, rate: 1, volume: 0.9 };
-    var e = state.settings.emotions[emotion] || DEFAULT_EMO['기본'];
+    var s = series(); var c = (s && s.cast[name]) || { pitch: 1, rate: 1, volume: 0.9 };
+    var emoMap = (s && s.emotions) || state.settings.emotions || DEFAULT_EMO;
+    var e = emoMap[emotion] || DEFAULT_EMO['기본'];
     return {
       voice: resolveVoice(name),
       pitch: NV.clamp(c.pitch * e.pitch, 0.1, 2),
@@ -178,7 +295,7 @@
   var currentTab = 'input';
   function showTab(name) {
     currentTab = name;
-    ['input', 'script', 'cast', 'emotion', 'library', 'help'].forEach(function (t) { $('tab-' + t).hidden = t !== name; });
+    ['input', 'script', 'cast', 'emotion', 'library', 'help'].forEach(function (t) { var el = $('tab-' + t); if (el) el.hidden = t !== name; });
     Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.dataset.tab === name); });
     if (name === 'script') renderScript();
     if (name === 'cast') renderCast();
@@ -189,43 +306,54 @@
     if (name === 'script') setTimeout(function () { scrollToActive(true); }, 30);
   }
 
-  /* ---------- 입력 ---------- */
   function renderInput() {
-    var w = work();
-    $('titleInput').value = w.title;
-    $('textInput').value = w.text;
+    var w = work(), s = series();
+    $('titleInput').value = w ? w.title : '';
+    $('textInput').value = w ? w.text : '';
+    var line = $('inputSeriesLine');
+    if (line) line.innerHTML = s ? '시리즈: <b>' + esc(s.title) + '</b>' : '';
     updateCount();
     updateTop();
   }
-  function updateCount() { $('charCount').textContent = $('textInput').value.length.toLocaleString('ko-KR') + '자'; }
-  function updateTop() { var w = work(); $('workTitleTop').textContent = w ? w.title : ''; }
+  function updateCount() { $('charCount').textContent = ($('textInput').value.length || 0).toLocaleString('ko-KR') + '자'; }
+  function updateTop() {
+    var s = series(), w = work();
+    var t = '';
+    if (s && w) t = s.title + (w.title ? ' · ' + w.title : '');
+    else if (s) t = s.title;
+    $('workTitleTop').textContent = t || '캐릭터별 목소리';
+    fillEpSelects();
+    var c = $('chkContinue');
+    if (c && s) c.checked = s.continueNext !== false;
+  }
+  function fillEpSelects() {
+    var s = series(); if (!s) return;
+    var html = s.episodes.map(function (e, i) {
+      return '<option value="' + esc(e.id) + '"' + (e.id === state.currentEpisodeId ? ' selected' : '') + '>' + esc((i + 1) + '. ' + (e.title || '회차')) + '</option>';
+    }).join('');
+    ['epSelect', 'pEpSelect'].forEach(function (id) { var el = $(id); if (el) el.innerHTML = html || ''; });
+  }
 
   function runAnalyze(goScript) {
-    var w = work();
+    var w = work(), s = series();
     var text = $('textInput').value;
     if (!text.trim()) { toast('본문을 먼저 입력해 주세요.'); return; }
     if (w.lines.length && w.edited && !confirm('이미 고친 대본이 있어요. 다시 분석하면 줄별 수정 내용이 사라져요. 계속할까요?')) return;
     stopAll();
-    w.title = $('titleInput').value.trim() || '제목 없음';
+    w.title = $('titleInput').value.trim() || w.title || '제목 없음';
     w.text = text;
     var res = NV.analyze(text);
     w.lines = res.lines; w.pos = 0; w.edited = false;
-    rebuildCast(w);
-    touch(); updateTop();
+    mergeCast(s, w.lines);
+    player.idx = 0;
+    remember(); touch(); updateTop();
     var nd = w.lines.filter(function (l) { return l.k === 'd'; }).length;
     toast('분석 완료: 대사 ' + nd + '줄, 인물 ' + res.characters.length + '명');
     if (goScript !== false) showTab('script');
   }
 
-  function decodeFile(buf) {
-    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
-    catch (e) {
-      try { return new TextDecoder('euc-kr').decode(buf); } catch (e2) { return new TextDecoder('utf-8').decode(buf); }
-    }
-  }
-
   /* ---------- 대본 ---------- */
-  function lineHTML(l, i, w, names) {
+  function lineHTML(l, i, names) {
     var opts = names.map(function (n) { return '<option' + (n === l.speaker ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('');
     if (names.indexOf(l.speaker) < 0) opts += '<option selected>' + esc(l.speaker) + '</option>';
     var eopts = EMOTIONS.map(function (e) { return '<option' + (e === l.emotion ? ' selected' : '') + '>' + e + '</option>'; }).join('');
@@ -237,15 +365,17 @@
       '<div class="txt">' + esc(l.text) + '</div></div>';
   }
   function renderScript() {
-    var w = work();
-    var has = w.lines.length > 0;
+    var w = work(), s = series();
+    var has = w && w.lines.length > 0;
     $('scriptEmpty').hidden = has; $('scriptWrap').hidden = !has;
     $('player').hidden = !has; document.body.classList.toggle('noplayer', !has);
-    if (!has) return;
-    var names = castNames(w);
+    fillEpSelects();
+    if (!has) { updatePlayerUI(); return; }
+    var names = castNames(s);
     var nd = w.lines.filter(function (l) { return l.k === 'd'; }).length;
-    $('scriptInfo').textContent = w.lines.length + '줄 · 대사 ' + nd + ' · 인물 ' + (names.length - 1 - (w.cast[UNKNOWN] ? 1 : 0));
-    $('scriptList').innerHTML = w.lines.map(function (l, i) { return lineHTML(l, i, w, names); }).join('');
+    var unk = s.cast[UNKNOWN] ? 1 : 0;
+    $('scriptInfo').textContent = w.lines.length + '줄 · 대사 ' + nd + ' · 인물 ' + Math.max(0, names.length - 1 - unk);
+    $('scriptList').innerHTML = w.lines.map(function (l, i) { return lineHTML(l, i, names); }).join('');
     markActive(player.idx, false);
     updatePlayerUI();
   }
@@ -259,7 +389,6 @@
     var el = document.querySelector('.line.active');
     if (el && (force || $('chkFollow').checked)) el.scrollIntoView({ block: 'center' });
   }
-
   function onScriptClick(e) {
     var lineEl = e.target.closest('.line'); if (!lineEl) return;
     var i = +lineEl.dataset.i, w = work();
@@ -285,15 +414,15 @@
   }
   function onScriptChange(e) {
     var lineEl = e.target.closest('.line'); if (!lineEl) return;
-    var i = +lineEl.dataset.i, w = work(), l = w.lines[i];
+    var i = +lineEl.dataset.i, w = work(), s = series(), l = w.lines[i];
     if (e.target.classList.contains('sp')) {
       var v = e.target.value;
       if (v === '__new') {
         var nm = (prompt('새 인물 이름을 입력하세요') || '').trim();
         if (!nm || nm === NARRATOR) { e.target.value = l.speaker; return; }
-        ensureCast(w, nm); v = nm;
+        ensureCast(s, nm); v = nm;
       }
-      l.speaker = v; ensureCast(w, v);
+      l.speaker = v; ensureCast(s, v);
       w.edited = true; touch(); renderScript();
     } else if (e.target.classList.contains('em')) {
       l.emotion = e.target.value; w.edited = true; touch();
@@ -303,40 +432,90 @@
   /* ---------- 재생 ---------- */
   var player = { idx: 0, state: 'stopped', token: 0, restart: false };
   var wakeLock = null;
-  function lineParams(l) {
-    return paramsFor(l.speaker, l.k === 'n' ? '기본' : l.emotion);
-  }
+  function lineParams(l) { return paramsFor(l.speaker, l.k === 'n' ? '기본' : l.emotion); }
   function playFrom(i) {
-    var w = work(); if (!w.lines.length) return;
+    var w = work(); if (!w || !w.lines.length) return;
     i = Math.max(0, Math.min(w.lines.length - 1, i));
     if (!engine.available) { toast('이 브라우저는 음성 읽기를 지원하지 않아요. Chrome/Edge/Safari를 써 보세요.'); return; }
-    if (player.state === 'stopped') {
-      startRun(i);   // 사용자 제스처 안에서 동기적으로 첫 발화를 시작합니다 (iOS)
-    } else {
+    if (player.state === 'stopped') startRun(i);
+    else {
       player.token++; engine.stop(); player.idx = i; player.state = 'playing'; markActive(i, true); updatePlayerUI();
       var tok0 = player.token;
       setTimeout(function () { if (tok0 === player.token) startRun(i); }, 70);
     }
   }
-  function startRun(i) {
-    player.token++;
+  function startRun(i, keepToken) {
+    if (!keepToken) player.token++;
     player.idx = i; player.state = 'playing'; player.restart = false;
     requestWake(); updatePlayerUI();
     runLoop(player.token);
   }
+  async function announceEpisode(ep, tok) {
+    var s = series();
+    var title = ep.title || '다음 화';
+    var box = $('announce'), kick = $('announceKicker'), ttl = $('announceTitle');
+    if (kick) kick.textContent = (s && s.title ? s.title + ' · ' : '') + '다음 화';
+    if (ttl) ttl.textContent = title;
+    if (box) { box.hidden = false; box.classList.add('show'); }
+    toast('다음 화: ' + title);
+    try { await engine.speak(title, paramsFor(NARRATOR, '기본', state.settings.speed)); } catch (e) {}
+    if (tok !== player.token) { if (box) { box.classList.remove('show'); box.hidden = true; } return; }
+    await sleep(350);
+    if (box) { box.classList.remove('show'); box.hidden = true; }
+  }
+  function switchEpisode(eid, pos, opts) {
+    opts = opts || {};
+    var s = series(); if (!s) return;
+    if (!opts.silent) { player.token++; engine.stop(); player.state = 'stopped'; player.restart = false; }
+    state.currentEpisodeId = eid;
+    var e = work();
+    player.idx = pos == null ? (e.pos || 0) : pos;
+    if (e) e.pos = player.idx;
+    s.lastEpisodeId = eid;
+    s.lastPos = player.idx;
+    s.finished = false;
+    updateTop();
+    if (currentTab === 'script') renderScript();
+    else if (currentTab === 'input') renderInput();
+    else fillEpSelects();
+    save();
+  }
   async function runLoop(tok) {
-    var w = work(), errs = 0;
-    while (tok === player.token && player.idx < w.lines.length) {
+    var errs = 0;
+    while (tok === player.token) {
+      var w = work();
+      if (!w) return;
+      if (player.idx >= w.lines.length) {
+        w.pos = 0;
+        var s = series();
+        var idx = episodeIndex();
+        var next = s && s.episodes[idx + 1];
+        if (s && s.continueNext !== false && next && next.lines && next.lines.length) {
+          await announceEpisode(next, tok);
+          if (tok !== player.token) return;
+          switchEpisode(next.id, 0, { silent: true });
+          player.idx = 0;
+          errs = 0;
+          continue;
+        }
+        player.state = 'stopped';
+        player.idx = 0;
+        if (s) {
+          if (next) { s.lastEpisodeId = next.id; s.lastPos = 0; s.finished = false; }
+          else { s.finished = true; s.lastPos = 0; }
+        }
+        releaseWake(); markActive(0, false); updatePlayerUI(); save();
+        toast(next ? ((w.title || '이 화') + '를 다 읽었어요.') : '끝까지 읽었어요.');
+        return;
+      }
       var i = player.idx, l = w.lines[i];
-      markActive(i, true); updatePlayerUI(); w.pos = i; save();
+      markActive(i, true); updatePlayerUI(); remember();
       var chunks = NV.chunkText(l.text, state.settings);
       var pr = lineParams(l);
       for (var c = 0; c < chunks.length; c++) {
         if (tok !== player.token) return;
-        try {
-          await engine.speak(chunks[c].text, pr);
-          errs = 0;
-        } catch (err) {
+        try { await engine.speak(chunks[c].text, pr); errs = 0; }
+        catch (err) {
           errs++;
           if (errs >= 4) { toast('음성 재생에 실패했어요. 기기의 음성 설정을 확인해 주세요.'); stopAll(); return; }
         }
@@ -348,14 +527,10 @@
       if (tok !== player.token) return;
       player.idx = i + 1;
     }
-    if (tok === player.token) {   // 끝까지 다 읽음
-      player.state = 'stopped'; player.idx = 0; w.pos = 0; releaseWake(); markActive(0, false); updatePlayerUI(); save();
-      toast('끝까지 읽었어요.');
-    }
   }
   function pause() {
     if (player.state !== 'playing') return;
-    if (IS_ANDROID) { player.token++; engine.stop(); player.restart = true; }  // 안드로이드는 pause 가 불안정 → 줄 처음부터 다시
+    if (IS_ANDROID) { player.token++; engine.stop(); player.restart = true; }
     else engine.pause();
     player.state = 'paused'; releaseWake(); updatePlayerUI();
   }
@@ -366,7 +541,9 @@
   }
   function stopAll() {
     player.token++; engine.stop();
-    player.state = 'stopped'; player.restart = false; releaseWake(); updatePlayerUI();
+    player.state = 'stopped'; player.restart = false; releaseWake();
+    var box = $('announce'); if (box) { box.classList.remove('show'); box.hidden = true; }
+    updatePlayerUI();
   }
   function toggle() {
     if (player.state === 'stopped') playFrom(player.idx);
@@ -374,18 +551,38 @@
     else resume();
   }
   function step(d) {
-    var w = work(); if (!w.lines.length) return;
-    var i = Math.max(0, Math.min(w.lines.length - 1, player.idx + d));
-    if (player.state === 'stopped') { player.idx = i; w.pos = i; markActive(i, true); updatePlayerUI(); save(); }
+    var w = work(), s = series(); if (!w || !w.lines.length) return;
+    var i = player.idx + d;
+    if (i < 0) {
+      var idx = episodeIndex();
+      if (s && idx > 0) {
+        var prev = s.episodes[idx - 1];
+        var pos = Math.max(0, (prev.lines.length || 1) - 1);
+        if (player.state === 'stopped') { switchEpisode(prev.id, pos); markActive(pos, true); updatePlayerUI(); }
+        else { switchEpisode(prev.id, pos, { silent: true }); playFrom(pos); }
+      }
+      return;
+    }
+    if (i >= w.lines.length) {
+      var idx2 = episodeIndex();
+      if (s && idx2 < s.episodes.length - 1 && s.episodes[idx2 + 1].lines.length) {
+        var next = s.episodes[idx2 + 1];
+        if (player.state === 'stopped') { switchEpisode(next.id, 0); markActive(0, true); updatePlayerUI(); }
+        else { switchEpisode(next.id, 0, { silent: true }); playFrom(0); }
+      }
+      return;
+    }
+    if (player.state === 'stopped') { player.idx = i; remember(); markActive(i, true); updatePlayerUI(); }
     else playFrom(i);
   }
   function updatePlayerUI() {
-    var w = work();
+    var w = work(), s = series();
     $('pPlay').textContent = player.state === 'playing' ? '⏸' : '▶';
     $('pPlay').setAttribute('aria-label', player.state === 'playing' ? '일시정지' : '재생');
     var l = w && w.lines[player.idx];
     var label = player.state === 'playing' ? '재생 중' : player.state === 'paused' ? '일시정지' : '정지';
-    $('nowText').textContent = l ? label + ' · ' + (player.idx + 1) + '/' + w.lines.length + ' · ' + l.speaker + (l.k === 'd' ? ' (' + l.emotion + ')' : '') + ' · ' + l.text : '대본이 없어요';
+    var head = (s && w) ? (s.title + ' · ' + w.title + ' · ') : '';
+    $('nowText').textContent = l ? label + ' · ' + head + (player.idx + 1) + '/' + w.lines.length + ' · ' + l.speaker + (l.k === 'd' ? ' (' + l.emotion + ')' : '') + ' · ' + l.text : (w ? '대본이 없어요' : '대본이 없어요');
   }
   async function requestWake() {
     try {
@@ -400,7 +597,6 @@
     if (document.visibilityState === 'visible' && player.state === 'playing') requestWake();
   });
 
-  // 미리듣기 (배역/감정)
   function preview(text, name, emotion) {
     stopAll();
     if (!engine.available) { toast('이 브라우저는 음성 읽기를 지원하지 않아요.'); return; }
@@ -422,21 +618,21 @@
   function slider(key, label, min, max, step, val) {
     return '<div class="slider"><label>' + label + '</label><input type="range" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '"><output>' + fmt2(val) + '</output></div>';
   }
-  function renderCastIfVisible() { if (currentTab === 'cast') renderCast(); else if (currentTab === 'script') { /* 목소리 정보만 바뀜 */ } }
+  function renderCastIfVisible() { if (currentTab === 'cast') renderCast(); }
   function renderCast() {
-    var w = work();
+    var s = series();
     var note = $('voiceNote');
     var ko = koVoices();
     if (!engine.available) { note.hidden = false; note.textContent = '이 브라우저는 음성 읽기를 지원하지 않아요. Chrome, Edge, Safari 최신 버전에서 열어 주세요.'; }
     else if (!voices.length) { note.hidden = false; note.textContent = '음성 목록을 불러오는 중이에요. 잠시 후에도 비어 있다면 기기의 텍스트 음성 변환(TTS) 설정을 확인해 주세요.'; }
-    else if (!ko.length) { note.hidden = false; note.textContent = '이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정에서 한국어 음성을 설치하거나 Microsoft Edge로 열어 보세요. (❓ 도움말 참고)'; }
+    else if (!ko.length) { note.hidden = false; note.textContent = '이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정에서 한국어 음성을 설치하거나 Microsoft Edge로 열어 보세요. (설명서 참고)'; }
     else note.hidden = true;
-    var names = castNames(w);
+    var names = castNames(s);
     $('castList').innerHTML = names.map(function (n) {
-      var c = w.cast[n], cnt = countLines(w, n), fixed = n === NARRATOR || n === UNKNOWN;
+      var c = s.cast[n], cnt = countLines(s, n), fixed = n === NARRATOR || n === UNKNOWN;
       var emoOpts = EMOTIONS.map(function (e) { return '<option>' + e + '</option>'; }).join('');
       return '<div class="card cast" data-n="' + esc(n) + '" style="--c:' + colorOf(n) + '">' +
-        '<div class="head"><input type="text" class="nm" value="' + esc(n) + '"' + (fixed ? ' readonly' : '') + ' aria-label="이름"><span class="cnt">' + cnt + '줄</span></div>' +
+        '<div class="head"><input type="text" class="nm" value="' + esc(n) + '"' + (fixed ? ' readonly' : '') + ' aria-label="이름"><span class="cnt">시리즈 ' + cnt + '줄</span></div>' +
         '<label class="lbl">목소리</label><select class="vo">' + voiceOptions(c.voiceURI, n) + '</select>' +
         slider('pitch', '높낮이', 0.3, 2, 0.05, c.pitch) + slider('rate', '속도', 0.5, 2, 0.05, c.rate) + slider('volume', '음량', 0.1, 1, 0.05, c.volume) +
         '<div class="presets">' + Object.keys(PRESETS).map(function (p) { return '<button type="button" class="chip" data-preset="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
@@ -446,7 +642,7 @@
   }
   function onCastInput(e) {
     var card = e.target.closest('.cast'); if (!card) return;
-    var w = work(), n = card.dataset.n, c = w.cast[n];
+    var s = series(), n = card.dataset.n, c = s.cast[n];
     if (e.target.type === 'range') {
       var k = e.target.dataset.k; c[k] = parseFloat(e.target.value); c.preset = '';
       e.target.nextElementSibling.textContent = fmt2(c[k]); touch();
@@ -454,20 +650,20 @@
   }
   function onCastChange(e) {
     var card = e.target.closest('.cast'); if (!card) return;
-    var w = work(), n = card.dataset.n, c = w.cast[n];
+    var s = series(), n = card.dataset.n, c = s.cast[n];
     if (e.target.classList.contains('vo')) { c.voiceURI = e.target.value; touch(); }
     else if (e.target.classList.contains('nm') && !e.target.readOnly) {
       var nn = e.target.value.trim();
       if (!nn || nn === n || nn === NARRATOR) { e.target.value = n; return; }
-      if (w.cast[nn]) { if (!confirm('"' + nn + '" 인물과 합칠까요?')) { e.target.value = n; return; } delete w.cast[n]; }
-      else { w.cast[nn] = c; delete w.cast[n]; }
-      w.lines.forEach(function (l) { if (l.speaker === n) l.speaker = nn; });
-      w.edited = true; touch(); renderCast();
+      if (s.cast[nn]) { if (!confirm('"' + nn + '" 인물과 합칠까요? 모든 회차에 적용돼요.')) { e.target.value = n; return; } delete s.cast[n]; }
+      else { s.cast[nn] = c; delete s.cast[n]; }
+      renameSpeaker(s, n, nn);
+      touch(); renderCast(); if (currentTab === 'script') renderScript();
     }
   }
   function onCastClick(e) {
     var card = e.target.closest('.cast'); if (!card) return;
-    var w = work(), n = card.dataset.n, c = w.cast[n];
+    var s = series(), n = card.dataset.n, c = s.cast[n];
     var pBtn = e.target.closest('[data-preset]');
     if (pBtn) {
       var p = PRESETS[pBtn.dataset.preset];
@@ -483,95 +679,474 @@
       var txt = emo !== '기본' ? EMO_SAMPLE[emo] : n === NARRATOR ? '옛날 옛적에, 바다가 보이는 작은 마을에 등대가 하나 서 있었습니다.' : '안녕하세요, 저는 ' + n + '입니다. 오늘 날씨가 정말 좋네요.';
       preview(txt, n, emo); return;
     }
-    if (e.target.closest('.b-rm')) { delete w.cast[n]; touch(); renderCast(); }
+    if (e.target.closest('.b-rm')) { delete s.cast[n]; touch(); renderCast(); }
   }
 
-  /* ---------- 감정 화면 ---------- */
   function renderEmotion() {
-    var s = state.settings;
+    var s = series();
+    if (!s.emotions) s.emotions = defaultEmotions();
     $('emoList').innerHTML = EMOTIONS.map(function (e) {
-      var v = s.emotions[e];
+      var v = s.emotions[e] || DEFAULT_EMO[e];
       return '<div class="emo" data-e="' + e + '"><div class="eh"><b>' + e + '</b><button type="button" class="btn secondary small b-eprev">🔊 들어보기</button></div>' +
         slider('pitch', '높낮이 ×', 0.5, 1.6, 0.02, v.pitch) + slider('rate', '속도 ×', 0.5, 1.6, 0.02, v.rate) + slider('volume', '음량 ×', 0.2, 1.4, 0.02, v.volume) + '</div>';
     }).join('');
     [['paLine', 'linePause'], ['paSen', 'sentencePause'], ['paEll', 'ellipsisPause']].forEach(function (p) {
-      $(p[0]).value = s[p[1]]; $(p[0] + 'V').textContent = s[p[1]] + 'ms';
+      $(p[0]).value = state.settings[p[1]]; $(p[0] + 'V').textContent = state.settings[p[1]] + 'ms';
     });
   }
   function onEmoInput(e) {
     var row = e.target.closest('.emo'); if (!row || e.target.type !== 'range') return;
-    var v = state.settings.emotions[row.dataset.e], k = e.target.dataset.k;
-    v[k] = parseFloat(e.target.value); e.target.nextElementSibling.textContent = fmt2(v[k]); save();
+    var s = series(); if (!s.emotions) s.emotions = defaultEmotions();
+    var v = s.emotions[row.dataset.e], k = e.target.dataset.k;
+    v[k] = parseFloat(e.target.value); e.target.nextElementSibling.textContent = fmt2(v[k]); touch();
   }
   function onEmoClick(e) {
     var row = e.target.closest('.emo'); if (!row) return;
     if (e.target.closest('.b-eprev')) {
-      var emo = row.dataset.e, w = work();
-      var who = w.cast[NARRATOR] ? NARRATOR : castNames(w)[0];
+      var emo = row.dataset.e, s = series();
+      var who = s.cast[NARRATOR] ? NARRATOR : (castNames(s)[0] || NARRATOR);
       preview(EMO_SAMPLE[emo], who, emo);
     }
   }
 
-  /* ---------- 서재 ---------- */
-  function renderLibrary() {
-    var list = state.works.slice().sort(function (a, b) { return b.updated - a.updated; });
-    $('libList').innerHTML = list.map(function (w) {
-      var d = new Date(w.updated);
-      var when = d.getFullYear() + '.' + (d.getMonth() + 1) + '.' + d.getDate();
-      return '<div class="card lib' + (w.id === state.currentId ? ' cur' : '') + '" data-id="' + w.id + '"><div class="t"><b>' + esc(w.title) + '</b><span class="muted">' +
-        w.lines.length + '줄 · ' + (w.text.length).toLocaleString('ko-KR') + '자 · ' + when + '</span></div>' +
-        '<div class="row"><button type="button" class="btn primary small b-open">열기</button><button type="button" class="btn secondary small b-one">⬇️</button><button type="button" class="btn danger small b-del">삭제</button></div></div>';
-    }).join('');
+  /* ---------- 파일/폴더/ZIP ---------- */
+  function naturalCompare(a, b) {
+    return String(a).localeCompare(String(b), 'ko', { numeric: true, sensitivity: 'base' });
   }
-  function openWork(id) {
-    stopAll(); state.currentId = id; player.idx = work().pos || 0; save();
+  function basename(path) { return String(path || '').split(/[/\\]/).pop(); }
+  function shouldSkipPath(name) { return SKIP_FILE.test(name) || /(?:^|\/)\._/.test(name); }
+  function titleFromFilename(path) {
+    var base = basename(path).replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+    var m = base.match(/(?:제\s*)?(\d+)\s*화/);
+    if (m) {
+      var rest = base.replace(/(?:제\s*)?\d+\s*화/, '').replace(/^[\s\-_.]+|[\s\-_.]+$/g, '');
+      return rest ? m[1] + '화 ' + rest : m[1] + '화';
+    }
+    var nums = base.match(/\d+/);
+    if (nums) {
+      var n = String(parseInt(nums[0], 10));
+      var rest2 = base.replace(nums[0], '').replace(/^[\s\-_.]+|[\s\-_.]+$/g, '');
+      return rest2 ? n + '화 ' + rest2 : n + '화';
+    }
+    return base || '새 회차';
+  }
+  function folderSupported() {
+    var inp = document.createElement('input');
+    return ('webkitdirectory' in inp) && !IS_IOS;
+  }
+  function showProg(on, title) {
+    var el = $('importProg');
+    if (!el) return;
+    el.hidden = !on;
+    if (title) $('importTtl').textContent = title;
+    if (!on) { $('importBar').style.width = '0%'; $('importMsg').textContent = ''; }
+  }
+  function setProg(i, n, msg) {
+    var bar = $('importBar'), m = $('importMsg');
+    if (bar) bar.style.width = (n ? Math.round(i / n * 100) : 0) + '%';
+    if (m) m.textContent = (msg ? msg + ' · ' : '') + i + ' / ' + n;
+  }
+  function formatErrorToast(e) {
+    if (e && e.name === 'FormatError') return e.message || NV.formatMessage(e.code);
+    if (e && e.code && NV.formatMessage(e.code)) return NV.formatMessage(e.code);
+    return '파일을 읽지 못했어요. ' + ((e && e.message) ? e.message : '');
+  }
+
+  async function addEpisodesFromItems(s, items, opts) {
+    opts = opts || {};
+    items = (items || []).slice().sort(function (a, b) { return naturalCompare(basename(a.name), basename(b.name)); });
+    if (!items.length) { toast('넣을 수 있는 파일이 없어요.'); return 0; }
+    showProg(true, opts.progTitle || '회차를 넣는 중…');
+    var added = 0, failed = [];
+    if (opts.replaceEmpty && s.episodes.length === 1 && !s.episodes[0].text && !s.episodes[0].lines.length) s.episodes = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      setProg(i + 1, items.length, basename(it.name));
+      try {
+        var text = (it.text != null) ? it.text : await NV.formats.read(it.name, it.buf);
+        if (text == null) { failed.push(basename(it.name) + ' (형식)'); continue; }
+        text = String(text).replace(/^\uFEFF/, '');
+        if (!text.trim()) { failed.push(basename(it.name) + ' (글자 없음)'); continue; }
+        var ep = newEpisode(titleFromFilename(it.name));
+        ep.text = text;
+        var res = NV.analyze(text);
+        ep.lines = res.lines; ep.pos = 0;
+        mergeCast(s, ep.lines);
+        s.episodes.push(ep);
+        added++;
+      } catch (err) {
+        failed.push(basename(it.name) + ' (' + (err && err.code === 'scanned-pdf' ? '그림 PDF' : '읽기 실패') + ')');
+        if (err && err.code === 'scanned-pdf') { /* keep going */ }
+      }
+      await yieldUI();
+    }
+    showProg(false);
+    if (s.episodes.length && !s.cast[NARRATOR]) ensureCast(s, NARRATOR);
+    s.kind = s.episodes.length > 1 ? 'series' : (s.kind || 'series');
+    s.updated = Date.now();
+    var msg = added + '화를 넣었어요.';
+    if (opts.skipped) msg += ' 지원하지 않는 파일 ' + opts.skipped + '개는 건너뛰었어요.';
+    if (failed.length) msg += ' 못 읽은 파일: ' + failed.slice(0, 4).join(', ') + (failed.length > 4 ? ' 외 ' + (failed.length - 4) + '개' : '') + '.';
+    toast(msg);
+    return added;
+  }
+
+  async function collectFromFileList(fileList) {
+    var files = [].slice.call(fileList || []);
+    var items = [], skipped = 0, notes = [];
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      var path = f.webkitRelativePath || f.name;
+      if (shouldSkipPath(path) || f.size === 0 && /\/$/.test(path)) continue;
+      if (!NV.formats.hasName(path)) { if (f.name) skipped++; continue; }
+      try {
+        var buf = await f.arrayBuffer();
+        items.push({ name: path, buf: buf });
+      } catch (e) { notes.push(f.name); }
+      if (i % 3 === 0) await yieldUI();
+    }
+    return { items: items, skipped: skipped, notes: notes };
+  }
+
+  function seriesTitleFromFolderFiles(files) {
+    var f = files && files[0];
+    var p = f && (f.webkitRelativePath || '');
+    if (p && p.indexOf('/') >= 0) return p.split('/')[0];
+    return '새 시리즈';
+  }
+  function seriesTitleFromZip(zipName, entries) {
+    var names = entries.map(function (e) { return e.name; }).filter(function (n) { return !shouldSkipPath(n); });
+    var tops = {};
+    names.forEach(function (n) {
+      var p = n.replace(/^\/+/, '').split('/');
+      if (p.length > 1) tops[p[0]] = 1;
+    });
+    var keys = Object.keys(tops);
+    if (keys.length === 1) return keys[0];
+    return (zipName || '새 시리즈').replace(/\.zip$/i, '') || '새 시리즈';
+  }
+
+  async function importFolderOrFilesAsNewSeries(title, items, extraSkip) {
+    if (!items.length) { toast('넣을 수 있는 파일이 없어요.' + (extraSkip ? ' 지원하지 않는 파일 ' + extraSkip + '개는 건너뛰었어요.' : '')); return; }
+    stopAll();
+    var s = newSeries(title || '새 시리즈', { kind: 'series' });
+    s.episodes = [];
+    var n = await addEpisodesFromItems(s, items, { skipped: extraSkip, replaceEmpty: true, progTitle: '시리즈를 만드는 중…' });
+    if (!s.episodes.length) { toast('회차를 만들지 못했어요.'); return; }
+    state.series.push(s);
+    state.currentSeriesId = s.id;
+    state.currentEpisodeId = s.episodes[0].id;
+    player.idx = 0;
+    saveNow(); updateTop();
+    showTab(s.episodes[0].lines.length ? 'script' : 'input');
+    return n;
+  }
+
+  async function onFolderPicked(fileList) {
+    var files = [].slice.call(fileList || []);
+    if (!files.length) return;
+    showProg(true, '폴더를 읽는 중…');
+    var title = seriesTitleFromFolderFiles(files);
+    var col = await collectFromFileList(files);
+    showProg(false);
+    await importFolderOrFilesAsNewSeries(title, col.items, col.skipped);
+  }
+
+  async function onZipPicked(file) {
+    if (!file) return;
+    showProg(true, '압축 파일을 푸는 중…');
+    setProg(0, 1, file.name);
+    try {
+      var buf = await file.arrayBuffer();
+      var entries = NV.readZip(buf);
+      var title = seriesTitleFromZip(file.name, entries);
+      var items = [], skipped = 0;
+      for (var i = 0; i < entries.length; i++) {
+        var e = entries[i];
+        if (!e || e.dir || !e.data) { if (e && e.skip) skipped++; continue; }
+        if (shouldSkipPath(e.name)) continue;
+        if (!NV.formats.hasName(e.name)) { skipped++; continue; }
+        items.push({ name: e.name, buf: e.data.buffer.slice(e.data.byteOffset, e.data.byteOffset + e.data.byteLength) });
+      }
+      showProg(false);
+      await importFolderOrFilesAsNewSeries(title, items, skipped);
+    } catch (err) {
+      showProg(false);
+      toast(formatErrorToast(err) || 'ZIP 파일을 열지 못했어요.');
+    }
+  }
+
+  async function onBulkPicked(fileList) {
+    var s = state.series.filter(function (x) { return x.id === bulkTargetId; })[0] || series();
+    if (!s) return;
+    showProg(true, '파일을 읽는 중…');
+    var col = await collectFromFileList(fileList);
+    var n = await addEpisodesFromItems(s, col.items, { skipped: col.skipped, progTitle: '회차를 넣는 중…' });
+    if (n && s.id === state.currentSeriesId && !work().lines.length && s.episodes[0]) {
+      state.currentEpisodeId = s.episodes[s.episodes.length - n].id;
+      player.idx = 0;
+    }
+    saveNow(); renderLibrary(); updateTop();
+  }
+
+  async function onSingleFile(file) {
+    if (!file) return;
+    if (!NV.formats.hasName(file.name)) { toast('이 파일 형식은 아직 읽지 않아요. TXT, MD, PDF, DOCX, HWPX, HWP, EPUB, HTML, RTF를 넣어 주세요.'); return; }
+    try {
+      showProg(true, '파일을 읽는 중…');
+      setProg(1, 1, file.name);
+      var buf = await file.arrayBuffer();
+      var text = await NV.formats.read(file.name, buf);
+      showProg(false);
+      if (text == null) { toast('이 파일 형식은 아직 읽지 않아요.'); return; }
+      text = String(text).replace(/^\uFEFF/, '');
+      if (!text.trim()) { toast('파일에서 글자를 찾지 못했어요.'); return; }
+      $('textInput').value = text;
+      var titleEl = $('titleInput');
+      if (!titleEl.value.trim() || /^(새 작품|1화)$/.test(titleEl.value)) titleEl.value = titleFromFilename(file.name);
+      var w = work();
+      w.text = text; w.title = titleEl.value;
+      updateCount(); updateTop(); save();
+      toast('글자를 꺼냈어요. ‘분석하고 대본 만들기’를 눌러 주세요.');
+    } catch (err) {
+      showProg(false);
+      toast(formatErrorToast(err));
+    }
+  }
+
+  /* ---------- 서재 ---------- */
+  function whenStr(ts) {
+    var d = new Date(ts || Date.now());
+    return d.getFullYear() + '.' + (d.getMonth() + 1) + '.' + d.getDate();
+  }
+  function seriesProgress(s) {
+    var tot = 0, lines = 0;
+    s.episodes.forEach(function (e) { tot++; lines += (e.lines || []).length; });
+    return tot + '화' + (lines ? ' · ' + lines + '줄' : '');
+  }
+  function canResume(s) {
+    if (!s || s.finished) return false;
+    var ep = s.episodes.filter(function (e) { return e.id === s.lastEpisodeId; })[0] || s.episodes[0];
+    if (!ep || !ep.lines.length) return false;
+    if (s.lastPos > 0) return true;
+    return s.lastEpisodeId && s.lastEpisodeId !== s.episodes[0].id;
+  }
+  function renderLibrary() {
+    $('libList').innerHTML = state.series.map(function (s, si) {
+      var isCur = s.id === state.currentSeriesId;
+      var badge = (s.episodes.length <= 1 && s.kind === 'oneshot') ? '<span class="badge">단편</span>' : '<span class="badge">시리즈</span>';
+      var resume = canResume(s);
+      var last = s.episodes.filter(function (e) { return e.id === s.lastEpisodeId; })[0];
+      var sub = seriesProgress(s) + ' · ' + whenStr(s.updated) + (resume && last ? ' · 마지막: ' + last.title + (s.lastPos ? ' ' + (s.lastPos + 1) + '줄' : '') : '');
+      var eps = s.episodes.map(function (e, ei) {
+        var cur = isCur && e.id === state.currentEpisodeId;
+        return '<div class="ep' + (cur ? ' cur' : '') + '" data-eid="' + e.id + '">' +
+          '<div class="move"><button type="button" class="b-eup" ' + (ei === 0 ? 'disabled' : '') + ' aria-label="위로">▲</button>' +
+          '<button type="button" class="b-edn" ' + (ei === s.episodes.length - 1 ? 'disabled' : '') + ' aria-label="아래로">▼</button></div>' +
+          '<div class="t"><b>' + esc(e.title || (ei + 1) + '화') + '</b><span class="muted">' + (e.lines.length || 0) + '줄 · ' + (e.text.length || 0).toLocaleString('ko-KR') + '자</span></div>' +
+          '<div class="acts"><button type="button" class="btn primary small b-eopen">열기</button>' +
+          '<button type="button" class="btn secondary small b-eren">이름</button>' +
+          '<button type="button" class="btn danger small b-edel">삭제</button></div></div>';
+      }).join('');
+      return '<div class="card series' + (isCur ? ' cur' : '') + '" data-sid="' + s.id + '">' +
+        '<div class="sh"><div class="move"><button type="button" class="b-sup" ' + (si === 0 ? 'disabled' : '') + ' aria-label="시리즈 위로">▲</button>' +
+        '<button type="button" class="b-sdn" ' + (si === state.series.length - 1 ? 'disabled' : '') + ' aria-label="시리즈 아래로">▼</button></div>' +
+        '<div class="t"><b>' + esc(s.title) + badge + '</b><span class="muted">' + sub + '</span></div></div>' +
+        '<div class="acts">' +
+        (resume ? '<button type="button" class="btn primary small b-resume">이어 듣기</button>' : '') +
+        '<button type="button" class="btn secondary small b-open">열기</button>' +
+        '<button type="button" class="btn secondary small b-ren">이름 바꾸기</button>' +
+        '<button type="button" class="btn secondary small b-add">＋ 회차 추가</button>' +
+        '<button type="button" class="btn secondary small b-bulk">📂 회차 여러 개 추가</button>' +
+        '<button type="button" class="btn secondary small b-one">⬇️</button>' +
+        '<button type="button" class="btn danger small b-del">삭제</button></div>' +
+        '<div class="eps">' + eps + '</div></div>';
+    }).join('') || '<p class="hint">아직 작품이 없어요. ‘＋ 새 시리즈’나 ‘📁 폴더 통째로 넣기’로 시작해 보세요.</p>';
+  }
+
+  function openSeries(sid, eid, pos, play) {
+    stopAll();
+    state.currentSeriesId = sid;
+    var s = series();
+    if (!s) return;
+    state.currentEpisodeId = eid || s.lastEpisodeId || s.episodes[0].id;
+    var e = work();
+    player.idx = pos == null ? (typeof s.lastPos === 'number' && e && e.id === s.lastEpisodeId ? s.lastPos : (e.pos || 0)) : pos;
+    if (e) e.pos = player.idx;
+    save(); updateTop();
+    if (play) {
+      if (e && e.lines.length) { showTab('script'); playFrom(player.idx); }
+      else showTab('input');
+    } else {
+      showTab(e && e.lines.length ? 'script' : 'input');
+    }
+  }
+  function resumeSeries(s) {
+    var eid = s.lastEpisodeId || s.episodes[0].id;
+    var ep = s.episodes.filter(function (e) { return e.id === eid; })[0] || s.episodes[0];
+    var pos = s.finished ? 0 : (s.lastPos || 0);
+    if (s.finished) { eid = s.episodes[0].id; pos = 0; }
+    openSeries(s.id, eid, pos, true);
+  }
+  function moveItem(arr, i, d) {
+    var j = i + d;
+    if (j < 0 || j >= arr.length) return;
+    var t = arr[i]; arr[i] = arr[j]; arr[j] = t;
   }
   function download(name, obj) {
     var blob = new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  function exportAll() { download('소설낭독-백업.json', { app: 'novel-voice', version: 1, works: state.works, settings: state.settings }); }
+  function exportPayload(seriesList) {
+    return { app: 'novel-voice', version: 2, series: seriesList, settings: state.settings };
+  }
+  function exportAll() { download('소설낭독-백업.json', exportPayload(state.series)); }
   function importFile(file) {
     var fr = new FileReader();
     fr.onload = function () {
       try {
         var d = JSON.parse(fr.result);
-        if (!d || d.app !== 'novel-voice' || !Array.isArray(d.works)) throw new Error('형식 오류');
-        var ids = {}; state.works.forEach(function (w) { ids[w.id] = 1; });
-        var n = 0;
-        d.works.forEach(function (w) {
-          if (!w || !Array.isArray(w.lines)) return;
-          if (ids[w.id]) w.id = uid();
-          w.cast = w.cast || {}; w.text = w.text || ''; w.title = w.title || '가져온 작품'; w.updated = w.updated || Date.now();
-          state.works.push(w); n++;
+        if (!d || d.app !== 'novel-voice') throw new Error('형식 오류');
+        var incoming = [];
+        if (d.version >= 2 && Array.isArray(d.series)) incoming = d.series;
+        else if (Array.isArray(d.works)) incoming = d.works.map(function (w) { return workToSeries(w, (d.settings && d.settings.emotions) || defaultEmotions()); });
+        else throw new Error('형식 오류');
+        var ids = {};
+        state.series.forEach(function (s) {
+          ids[s.id] = 1;
+          (s.episodes || []).forEach(function (e) { ids[e.id] = 1; });
         });
-        if (d.settings && confirm('백업의 감정·속도 설정도 적용할까요?')) {
-          state.settings = Object.assign(defaultSettings(), d.settings);
-          state.settings.emotions = Object.assign(clone(DEFAULT_EMO), d.settings.emotions || {});
+        var n = 0;
+        incoming.forEach(function (s) {
+          if (!s || !Array.isArray(s.episodes)) return;
+          if (ids[s.id]) s.id = uid('s');
+          s.episodes.forEach(function (e) { if (ids[e.id]) e.id = uid('e'); });
+          s.cast = s.cast || {}; s.emotions = Object.assign(defaultEmotions(), s.emotions || {});
+          s.continueNext = s.continueNext !== false;
+          s.updated = s.updated || Date.now();
+          state.series.push(s); n++;
+        });
+        if (d.settings && confirm('백업의 속도·쉼 설정도 적용할까요? (감정 말투는 각 시리즈에 들어 있어요)')) {
+          mergeSettings(d.settings);
         }
-        saveNow(); renderLibrary(); toast('작품 ' + n + '개를 가져왔어요.');
+        saveNow(); renderLibrary(); toast('시리즈 ' + n + '개를 가져왔어요.');
       } catch (err) { toast('가져오기에 실패했어요. 이 앱에서 내보낸 JSON 파일인지 확인해 주세요.'); }
     };
     fr.readAsText(file);
   }
 
-  /* ---------- 샘플 ---------- */
   function loadSample() {
     stopAll();
-    var w = work();
-    var target = w.text.trim() || w.lines.length ? newWork(NV.SAMPLE_TITLE) : w;
-    if (target !== w) { state.works.push(target); state.currentId = target.id; }
-    target.title = NV.SAMPLE_TITLE; target.text = NV.SAMPLE_TEXT;
-    var res = NV.analyze(target.text);
-    target.lines = res.lines; target.pos = 0; target.edited = false; target.cast = {};
-    rebuildCast(target);
+    var w = work(), s = series();
+    var empty = w && !w.text.trim() && !w.lines.length && (s.episodes.length === 1);
+    var targetS = empty ? s : newSeries(NV.SAMPLE_TITLE, { kind: 'oneshot', episodeTitle: '1화' });
+    if (targetS !== s) { state.series.push(targetS); }
+    state.currentSeriesId = targetS.id;
+    var ep = targetS.episodes[0];
+    targetS.title = NV.SAMPLE_TITLE;
+    ep.title = '1화';
+    ep.text = NV.SAMPLE_TEXT;
+    var res = NV.analyze(ep.text);
+    ep.lines = res.lines; ep.pos = 0; ep.edited = false;
+    targetS.cast = {};
+    mergeCast(targetS, ep.lines);
+    state.currentEpisodeId = ep.id;
     player.idx = 0; touch(); updateTop();
     toast('샘플 장면을 불러왔어요. ▶ 를 눌러 들어 보세요.');
     showTab('script');
   }
 
-  /* ---------- 이벤트 연결 ---------- */
+  function onLibClick(e) {
+    var epEl = e.target.closest('.ep');
+    var card = e.target.closest('.series'); if (!card) return;
+    var sid = card.dataset.sid;
+    var s = state.series.filter(function (x) { return x.id === sid; })[0];
+    if (!s) return;
+    if (e.target.closest('.b-sup')) { moveItem(state.series, state.series.indexOf(s), -1); saveNow(); renderLibrary(); return; }
+    if (e.target.closest('.b-sdn')) { moveItem(state.series, state.series.indexOf(s), 1); saveNow(); renderLibrary(); return; }
+    if (e.target.closest('.b-resume')) { resumeSeries(s); return; }
+    if (e.target.closest('.b-open') && !epEl) { openSeries(s.id, s.episodes[0].id, 0, false); return; }
+    if (e.target.closest('.b-ren') && !epEl) {
+      var nt = (prompt('시리즈 이름', s.title) || '').trim();
+      if (nt) { s.title = nt; s.updated = Date.now(); saveNow(); renderLibrary(); updateTop(); }
+      return;
+    }
+    if (e.target.closest('.b-add') && !epEl) {
+      var title = (prompt('새 회차 제목', (s.episodes.length + 1) + '화') || '').trim();
+      if (!title) return;
+      var ep = newEpisode(title);
+      s.episodes.push(ep); s.kind = 'series'; s.updated = Date.now();
+      saveNow(); openSeries(s.id, ep.id, 0, false); showTab('input');
+      return;
+    }
+    if (e.target.closest('.b-bulk') && !epEl) {
+      bulkTargetId = s.id;
+      $('bulkInput').value = '';
+      $('bulkInput').click();
+      return;
+    }
+    if (e.target.closest('.b-one') && !epEl) {
+      download((s.title || '시리즈') + '.json', exportPayload([s]));
+      return;
+    }
+    if (e.target.closest('.b-del') && !epEl) {
+      if (!confirm('"' + s.title + '" 시리즈와 모든 회차를 삭제할까요? 되돌릴 수 없어요.')) return;
+      if (s.id === state.currentSeriesId) stopAll();
+      state.series = state.series.filter(function (x) { return x.id !== s.id; });
+      if (!state.series.length) {
+        var ns = newSeries('새 작품', { kind: 'oneshot' });
+        state.series.push(ns);
+      }
+      if (s.id === state.currentSeriesId) {
+        state.currentSeriesId = state.series[0].id;
+        state.currentEpisodeId = state.series[0].episodes[0].id;
+        player.idx = 0;
+      }
+      saveNow(); renderLibrary(); updateTop();
+      return;
+    }
+    if (!epEl) return;
+    var eid = epEl.dataset.eid;
+    var ep = s.episodes.filter(function (x) { return x.id === eid; })[0];
+    if (!ep) return;
+    var ei = s.episodes.indexOf(ep);
+    if (e.target.closest('.b-eup')) { moveItem(s.episodes, ei, -1); s.updated = Date.now(); saveNow(); renderLibrary(); return; }
+    if (e.target.closest('.b-edn')) { moveItem(s.episodes, ei, 1); s.updated = Date.now(); saveNow(); renderLibrary(); return; }
+    if (e.target.closest('.b-eopen')) { openSeries(s.id, ep.id, ep.pos || 0, false); return; }
+    if (e.target.closest('.b-eren')) {
+      var et = (prompt('회차 제목', ep.title) || '').trim();
+      if (et) { ep.title = et; s.updated = Date.now(); saveNow(); renderLibrary(); updateTop(); }
+      return;
+    }
+    if (e.target.closest('.b-edel')) {
+      if (s.episodes.length === 1) { toast('마지막 회차는 지울 수 없어요. 시리즈를 삭제해 주세요.'); return; }
+      if (!confirm('"' + ep.title + '" 회차를 삭제할까요?')) return;
+      if (ep.id === state.currentEpisodeId) stopAll();
+      s.episodes = s.episodes.filter(function (x) { return x.id !== eid; });
+      if (ep.id === state.currentEpisodeId) {
+        state.currentEpisodeId = s.episodes[Math.max(0, ei - 1)].id;
+        player.idx = 0;
+      }
+      s.updated = Date.now(); saveNow(); renderLibrary(); updateTop();
+    }
+  }
+
+  /* ---------- 이벤트 ---------- */
+  function onEpSelect(id) {
+    var el = $(id); if (!el) return;
+    el.addEventListener('change', function () {
+      var eid = el.value;
+      if (!eid || eid === state.currentEpisodeId) return;
+      var playing = player.state !== 'stopped';
+      switchEpisode(eid, 0, { silent: !playing });
+      var e = work();
+      if (playing && e.lines.length) playFrom(0);
+      else if (currentTab === 'script') renderScript();
+      else if (!e.lines.length) showTab('input');
+    });
+  }
+
   function bind() {
     document.addEventListener('click', function (e) {
       var g = e.target.closest('[data-goto]'); if (g) showTab(g.dataset.goto);
@@ -579,23 +1154,12 @@
     Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) {
       b.addEventListener('click', function () { showTab(b.dataset.tab); });
     });
-    $('btnHelp').addEventListener('click', function () { showTab('help'); });
-    $('textInput').addEventListener('input', function () { var w = work(); w.text = this.value; updateCount(); save(); });
-    $('titleInput').addEventListener('input', function () { var w = work(); w.title = this.value; updateTop(); save(); });
+    $('textInput').addEventListener('input', function () { var w = work(); if (w) w.text = this.value; updateCount(); save(); });
+    $('titleInput').addEventListener('input', function () { var w = work(); if (w) w.title = this.value; updateTop(); save(); });
     $('btnAnalyze').addEventListener('click', function () { runAnalyze(true); });
     $('btnSample').addEventListener('click', loadSample);
     $('btnSample2').addEventListener('click', loadSample);
-    $('fileInput').addEventListener('change', function () {
-      var f = this.files[0]; if (!f) return;
-      var fr = new FileReader();
-      fr.onload = function () {
-        $('textInput').value = decodeFile(fr.result);
-        if (!$('titleInput').value.trim() || /^새 작품$/.test($('titleInput').value)) $('titleInput').value = f.name.replace(/\.[^.]+$/, '');
-        work().text = $('textInput').value; work().title = $('titleInput').value; updateCount(); updateTop(); save();
-        toast('파일을 불러왔어요. ‘분석하고 대본 만들기’를 눌러 주세요.');
-      };
-      fr.readAsArrayBuffer(f); this.value = '';
-    });
+    $('fileInput').addEventListener('change', function () { if (this.files[0]) onSingleFile(this.files[0]); this.value = ''; });
     $('scriptList').addEventListener('click', onScriptClick);
     $('scriptList').addEventListener('change', onScriptChange);
     $('castList').addEventListener('input', onCastInput);
@@ -603,7 +1167,9 @@
     $('castList').addEventListener('click', onCastClick);
     $('emoList').addEventListener('input', onEmoInput);
     $('emoList').addEventListener('click', onEmoClick);
-    $('btnEmoReset').addEventListener('click', function () { state.settings.emotions = clone(DEFAULT_EMO); save(); renderEmotion(); toast('감정 설정을 초기화했어요.'); });
+    $('btnEmoReset').addEventListener('click', function () {
+      var s = series(); s.emotions = defaultEmotions(); touch(); renderEmotion(); toast('이 시리즈의 감정 설정을 초기화했어요.');
+    });
     [['paLine', 'linePause'], ['paSen', 'sentencePause'], ['paEll', 'ellipsisPause']].forEach(function (p) {
       $(p[0]).addEventListener('input', function () { state.settings[p[1]] = +this.value; $(p[0] + 'V').textContent = this.value + 'ms'; save(); });
     });
@@ -612,47 +1178,66 @@
     $('pPrev').addEventListener('click', function () { step(-1); });
     $('pNext').addEventListener('click', function () { step(1); });
     $('pSpeed').addEventListener('change', function () { state.settings.speed = +this.value; save(); toast('속도 ' + this.value + '× (다음 줄부터 적용)'); });
-    // 서재
+    $('chkContinue').addEventListener('change', function () {
+      var s = series(); if (s) { s.continueNext = this.checked; touch(); }
+    });
+    onEpSelect('epSelect');
+    onEpSelect('pEpSelect');
+    $('btnNewSeries').addEventListener('click', function () {
+      var title = (prompt('시리즈 이름', '새 시리즈') || '').trim();
+      if (!title) return;
+      stopAll();
+      var s = newSeries(title, { kind: 'series' });
+      state.series.push(s);
+      state.currentSeriesId = s.id;
+      state.currentEpisodeId = s.episodes[0].id;
+      player.idx = 0; saveNow(); showTab('input');
+    });
     $('btnNewWork').addEventListener('click', function () {
-      stopAll(); var w = newWork('새 작품'); state.works.push(w); state.currentId = w.id; player.idx = 0; saveNow(); showTab('input');
+      stopAll();
+      var s = newSeries('새 작품', { kind: 'oneshot' });
+      state.series.push(s);
+      state.currentSeriesId = s.id;
+      state.currentEpisodeId = s.episodes[0].id;
+      player.idx = 0; saveNow(); showTab('input');
     });
     $('btnExport').addEventListener('click', exportAll);
     $('importInput').addEventListener('change', function () { if (this.files[0]) importFile(this.files[0]); this.value = ''; });
-    $('libList').addEventListener('click', function (e) {
-      var card = e.target.closest('.lib'); if (!card) return; var id = card.dataset.id;
-      if (e.target.closest('.b-open')) { openWork(id); showTab(work().lines.length ? 'script' : 'input'); }
-      else if (e.target.closest('.b-one')) {
-        var w = state.works.filter(function (x) { return x.id === id; })[0];
-        download((w.title || '작품') + '.json', { app: 'novel-voice', version: 1, works: [w], settings: state.settings });
-      } else if (e.target.closest('.b-del')) {
-        var tw = state.works.filter(function (x) { return x.id === id; })[0];
-        if (!confirm('"' + tw.title + '" 작품을 삭제할까요? 되돌릴 수 없어요.')) return;
-        if (id === state.currentId) stopAll();
-        state.works = state.works.filter(function (x) { return x.id !== id; });
-        if (!state.works.length) state.works.push(newWork('새 작품'));
-        if (id === state.currentId) { state.currentId = state.works[0].id; player.idx = work().pos || 0; }
-        saveNow(); renderLibrary(); updateTop();
-      }
-    });
+    $('folderInput').addEventListener('change', function () { if (this.files && this.files.length) onFolderPicked(this.files); this.value = ''; });
+    $('zipInput').addEventListener('change', function () { if (this.files[0]) onZipPicked(this.files[0]); this.value = ''; });
+    $('bulkInput').addEventListener('change', function () { if (this.files && this.files.length) onBulkPicked(this.files); this.value = ''; });
+    $('libList').addEventListener('click', onLibClick);
   }
 
-  /* ---------- 시작 ---------- */
+  function applyAccepts() {
+    var a = NV.formats.acceptAttr();
+    ['fileInput', 'bulkInput'].forEach(function (id) { var el = $(id); if (el) el.setAttribute('accept', a); });
+  }
+  function setupFolderButton() {
+    var ok = folderSupported();
+    var lbl = $('lblFolder'), hint = $('folderUnsupported');
+    if (lbl) lbl.hidden = !ok;
+    if (hint) hint.hidden = ok;
+  }
+
   function init() {
     load();
     bind();
+    applyAccepts();
+    setupFolderButton();
     $('pSpeed').value = String(state.settings.speed);
     if (![].slice.call($('pSpeed').options).some(function (o) { return o.value === String(state.settings.speed); })) $('pSpeed').value = '1';
-    player.idx = work().pos || 0;
+    var s = series(), w = work();
+    if (s && w && w.id === s.lastEpisodeId && typeof s.lastPos === 'number') player.idx = s.lastPos;
+    else player.idx = (w && w.pos) || 0;
     refreshVoices();
     engine.onVoicesChanged(refreshVoices);
     updateTop();
-    var w = work();
-    showTab(w.lines.length ? 'script' : 'input');
-    if (!w.lines.length && !w.text) { /* 첫 방문: 샘플 안내 */ }
+    showTab(w && w.lines.length ? 'script' : 'input');
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW 등록 실패', e); });
     }
-    window.NV.debug = { state: state, player: player, engine: engine };
+    window.NV.debug = { state: state, player: player, engine: engine, series: series, work: work, openSeries: openSeries, migrateV1: migrateV1 };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
