@@ -1179,6 +1179,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#nav button'), function (b) {
       b.addEventListener('click', function () { showTab(b.dataset.tab); });
     });
+    $('btnHelp').addEventListener('click', function () { showTab('help'); });
     $('textInput').addEventListener('input', function () { var w = work(); if (w) w.text = this.value; updateCount(); save(); });
     $('titleInput').addEventListener('input', function () { var w = work(); if (w) w.title = this.value; updateTop(); save(); });
     $('btnAnalyze').addEventListener('click', function () { runAnalyze(true); });

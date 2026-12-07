@@ -151,3 +151,4 @@ table.fmt th{color:var(--muted);font-weight:600}
 .manual-wrap .card.prose h3{margin:14px 0 4px}
 html{scroll-behavior:smooth}
 .manual-wrap h2{scroll-margin-top:70px}
+.topbtns{display:flex;gap:6px;align-items:center;flex:none}
