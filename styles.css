@@ -143,3 +143,11 @@ body.manual .top a.ghost{text-decoration:none}
 .importprog .bar{height:10px;background:var(--bg);border-radius:999px;overflow:hidden;border:1px solid var(--line)}
 .importprog .bar span{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
 .importprog .msg{margin-top:8px;font-size:13px;color:var(--muted);word-break:break-all}
+table.fmt{width:100%;border-collapse:collapse;margin:8px 0;font-size:14px}
+table.fmt th,table.fmt td{border-bottom:1px solid var(--line);padding:7px 6px;text-align:left;vertical-align:top}
+table.fmt th{color:var(--muted);font-weight:600}
+.manual-wrap figure{margin:12px 0}
+.manual-wrap .shot{display:block;width:100%;max-width:300px;margin:8px auto}
+.manual-wrap .card.prose h3{margin:14px 0 4px}
+html{scroll-behavior:smooth}
+.manual-wrap h2{scroll-margin-top:70px}

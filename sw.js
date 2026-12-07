@@ -4,7 +4,7 @@ const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'manual.html', 'js/sample.js', 'js/analyzer.js', 'js/engine.js', 'js/readers.js', 'js/zipread.js', 'js/app.js',
   'js/readers-pdf.js', 'js/readers-hwp.js', 'js/vendor/fflate.min.js', 'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
-  'manual-img/script.png', 'manual-img/library.png',
+  'manual-img/series.png', 'manual-img/player.png', 'manual-img/input.png', 'manual-img/cast.png',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
 self.addEventListener('install', (e) => {

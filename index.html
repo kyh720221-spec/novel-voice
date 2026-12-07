@@ -30,12 +30,13 @@
       <label class="lbl" for="textInput">소설 본문</label>
       <textarea id="textInput" rows="12" placeholder="여기에 소설 본문을 붙여 넣으세요.&#10;따옴표(&quot; &quot;, “ ”, 「 」) 안의 글은 대사로 인식합니다.&#10;화자가 잘 맞게 하려면 ‘하윤이 말했다’처럼 이름과 말하기 동사를 적어 주세요."></textarea>
       <div class="row wrap">
-        <label class="btn secondary" for="fileInput">📂 .txt 파일 열기</label>
-        <input id="fileInput" type="file" accept=".txt,text/plain" hidden>
+        <label class="btn secondary" for="fileInput">📂 파일 열기</label>
+        <input id="fileInput" type="file" hidden>
         <button class="btn secondary" id="btnSample" type="button">✨ 샘플 장면 불러오기</button>
         <span class="muted" id="charCount"></span>
       </div>
       <button class="btn primary big" id="btnAnalyze" type="button">🔍 분석하고 대본 만들기</button>
+      <p class="hint">TXT·MD·PDF(글자가 선택되는 것)·DOCX·HWPX·HWP·EPUB·HTML·RTF 파일을 열 수 있어요. 그림만 있는 PDF는 읽지 못해요.</p>
       <p class="hint">분석은 기기 안에서만 이뤄지고 어디로도 전송되지 않아요. 화자·감정 추정은 완벽하지 않으니 ‘대본’ 탭에서 고쳐 주세요.</p>
       <p class="hint"><a href="manual.html">📖 사용설명서 보기</a> — 시리즈로 모아 읽기, 홈 화면에 추가, 목소리가 안 날 때 해결법까지 모아 두었어요.</p>
     </div>
@@ -102,7 +103,7 @@
       <p class="hint" id="folderHint">시리즈와 단편은 이 기기의 브라우저에만 저장돼요. 기기를 바꿀 때는 내보내기/가져오기를 사용하세요. 배역(목소리)은 시리즈 안에서 모든 회차가 함께 써요. 폴더를 통째로 넣거나, 휴대폰에서는 폴더를 압축한 .zip 파일을 넣으면 회차가 한 시리즈로 만들어져요.</p>
       <p class="hint" id="folderUnsupported" hidden>이 브라우저에서는 폴더를 바로 열 수 없어요. 대신 폴더를 압축한 <b>.zip 파일로 넣기</b>를 사용해 주세요. 방법은 <a href="manual.html#folder">사용설명서</a>에 있어요.</p>
     </div>
-    <input id="bulkInput" type="file" accept=".txt,text/plain" multiple hidden>
+    <input id="bulkInput" type="file" multiple hidden>
     <div id="importProg" class="importprog" hidden>
       <div class="ttl" id="importTtl">파일을 넣는 중…</div>
       <div class="bar"><span id="importBar"></span></div>
