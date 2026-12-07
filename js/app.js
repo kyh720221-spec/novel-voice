@@ -167,11 +167,27 @@
     if (cur && !cur.cast) cur.cast = {};
   }
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
+  function textFromLines(lines) {
+    return (lines || []).map(function (l) { return l.k === 'd' ? '"' + l.text + '"' : l.text; }).join('\n');
+  }
+  function epChars(e) {
+    if (e.text) return e.text.length;
+    return (e.lines || []).reduce(function (a, l) { return a + l.text.length; }, 0);
+  }
   function saveNow() {
+    state.version = 2;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); return; }
+    catch (e) { /* 저장 공간 부족: 아래에서 원문 사본을 줄여 다시 시도 */ }
+    var dropped = 0;
+    state.series.forEach(function (sr) {
+      sr.episodes.forEach(function (ep) {
+        if (ep.text && ep.lines && ep.lines.length && !ep.edited && ep !== work()) { ep.text = ''; dropped++; }
+      });
+    });
     try {
-      state.version = 2;
       localStorage.setItem(LS_KEY, JSON.stringify(state));
-    } catch (e) { toast('저장 공간이 부족해요. 서재에서 내보내기 후 정리해 주세요.'); }
+      if (dropped) toast('저장 공간을 아끼려고 다른 회차의 원문 사본 ' + dropped + '개를 정리했어요. (대본은 그대로예요)');
+    } catch (e2) { toast('저장 공간이 부족해요. 서재에서 내보내기(JSON) 후 안 보는 작품을 삭제해 주세요.'); }
   }
   window.addEventListener('pagehide', saveNow);
 
@@ -309,7 +325,7 @@
   function renderInput() {
     var w = work(), s = series();
     $('titleInput').value = w ? w.title : '';
-    $('textInput').value = w ? w.text : '';
+    $('textInput').value = w ? (w.text || textFromLines(w.lines)) : '';
     var line = $('inputSeriesLine');
     if (line) line.innerHTML = s ? '시리즈: <b>' + esc(s.title) + '</b>' : '';
     updateCount();
