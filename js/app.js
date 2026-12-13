@@ -1263,6 +1263,7 @@
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW 등록 실패', e); });
     }
+    window.NV.appApi = { importSeries: importFolderOrFilesAsNewSeries, showProg: showProg, setProg: setProg, toast: toast, showTab: showTab };
     window.NV.debug = { state: state, player: player, engine: engine, series: series, work: work, openSeries: openSeries, migrateV1: migrateV1 };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
