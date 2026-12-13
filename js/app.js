@@ -62,7 +62,7 @@
   var bulkTargetId = null;
 
   function defaultSettings() {
-    return { speed: 1, linePause: 350, sentencePause: 150, ellipsisPause: 500, emotions: clone(DEFAULT_EMO) };
+    return { speed: 1, linePause: 350, sentencePause: 150, ellipsisPause: 500, bgKeep: true, emotions: clone(DEFAULT_EMO) };
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function uid(p) { return (p || 'id') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -546,10 +546,46 @@
 
   /* ---------- 재생 ---------- */
   var player = { idx: 0, state: 'stopped', token: 0, restart: false };
+  var inSpeech = false, speechEnds = 0;
   var wakeLock = null;
   function lineParams(l) { return paramsFor(l.speaker, l.k === 'n' ? '기본' : l.emotion); }
+  /* ---------- 백그라운드 재생 ---------- */
+  function bgOn() { return state.settings.bgKeep !== false && !!NV.bg; }
+  function bgStart() { if (bgOn()) { try { NV.bg.start(); } catch (e) {} } }
+  function bgStop() { if (NV.bg) { try { NV.bg.stop(); } catch (e) {} } }
+  function bgSync() {
+    if (!NV.bg) return;
+    if (!bgOn() || player.state === 'stopped') {
+      bgStop();
+      if (player.state === 'stopped' || !bgOn()) NV.bg.clearMeta();
+      if (!bgOn() && player.state === 'paused') NV.bg.setState('none');
+      return;
+    }
+    var w = work(), s = series();
+    var l = w && w.lines[Math.min(player.idx, Math.max(0, (w.lines.length || 1) - 1))];
+    NV.bg.setMeta({
+      title: (s ? s.title : '소설 낭독') + ' · ' + (w ? w.title : ''),
+      artist: l ? l.speaker + (l.k === 'd' && l.emotion ? ' (' + l.emotion + ')' : '') : ''
+    });
+    NV.bg.setState(player.state === 'playing' ? 'playing' : 'paused');
+    if (player.state === 'playing' && !NV.bg.isPlaying()) bgStart();
+  }
+  function setupMediaSession() {
+    if (!NV.bg) return;
+    NV.bg.setHandlers({
+      play: function () { if (player.state === 'stopped') { bgStart(); playFrom(player.idx); } else if (player.state === 'paused') { bgStart(); resume(); } },
+      pause: function () { pause(); },
+      stop: function () { stopAll(); },
+      previoustrack: function () { step(-1); },
+      nexttrack: function () { step(1); },
+      seekbackward: function () { step(-1); },
+      seekforward: function () { step(1); }
+    });
+  }
+
   function playFrom(i) {
     var w = work(); if (!w || !w.lines.length) return;
+    bgStart();
     i = Math.max(0, Math.min(w.lines.length - 1, i));
     if (!engine.available) { toast('이 브라우저는 음성 읽기를 지원하지 않아요. Chrome/Edge/Safari를 써 보세요.'); return; }
     if (player.state === 'stopped') startRun(i);
@@ -629,11 +665,13 @@
       var pr = lineParams(l);
       for (var c = 0; c < chunks.length; c++) {
         if (tok !== player.token) return;
+        inSpeech = true;
         try { await engine.speak(chunks[c].text, pr); errs = 0; }
         catch (err) {
           errs++;
-          if (errs >= 4) { toast('음성 재생에 실패했어요. 기기의 음성 설정을 확인해 주세요.'); stopAll(); return; }
+          if (errs >= 4) { toast('음성 재생에 실패했어요. 기기의 음성 설정을 확인해 주세요.'); inSpeech = false; stopAll(); return; }
         }
+        inSpeech = false; speechEnds++;
         if (tok !== player.token) return;
         await sleep(Math.max(0, chunks[c].pause / Math.max(0.5, state.settings.speed)));
       }
@@ -647,16 +685,17 @@
     if (player.state !== 'playing') return;
     if (IS_ANDROID) { player.token++; engine.stop(); player.restart = true; }
     else engine.pause();
-    player.state = 'paused'; releaseWake(); updatePlayerUI();
+    player.state = 'paused'; releaseWake(); bgStop(); updatePlayerUI();
   }
   function resume() {
     if (player.state !== 'paused') return;
+    bgStart();
     if (player.restart) { startRun(player.idx); return; }
     engine.resume(); player.state = 'playing'; requestWake(); updatePlayerUI();
   }
   function stopAll() {
     player.token++; engine.stop();
-    player.state = 'stopped'; player.restart = false; releaseWake();
+    player.state = 'stopped'; player.restart = false; releaseWake(); bgStop();
     var box = $('announce'); if (box) { box.classList.remove('show'); box.hidden = true; }
     updatePlayerUI();
   }
@@ -691,6 +730,7 @@
     else playFrom(i);
   }
   function updatePlayerUI() {
+    bgSync();
     var w = work(), s = series();
     $('pPlay').textContent = player.state === 'playing' ? '⏸' : '▶';
     $('pPlay').setAttribute('aria-label', player.state === 'playing' ? '일시정지' : '재생');
@@ -708,8 +748,22 @@
     } catch (e) { wakeLock = null; }
   }
   function releaseWake() { try { if (wakeLock) wakeLock.release(); } catch (e) {} wakeLock = null; }
+  // 화면이 가려져도(백그라운드) 재생은 멈추지 않습니다. 돌아올 때만 화면 켜짐 유지와 무음 재생을 다시 확인합니다.
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && player.state === 'playing') requestWake();
+    if (document.visibilityState !== 'visible') { saveNow(); return; }
+    if (player.state === 'playing') {
+      requestWake();
+      if (bgOn() && NV.bg && !NV.bg.isPlaying()) bgStart();
+      // 백그라운드에서 브라우저가 음성을 몰래 멈춘 경우(안드로이드 등) 이어서 읽도록 다시 시작
+      var tokV = player.token, endsV = speechEnds;
+      setTimeout(function () {
+        if (player.state !== 'playing' || document.visibilityState !== 'visible' || tokV !== player.token) return;
+        // 돌아왔는데도 말하던 음성이 멈춰 있고 그 사이 끝난 말도 없으면 → 브라우저가 끊어 버린 것
+        if (inSpeech && speechEnds === endsV && engine.isSpeaking && !engine.isSpeaking() && !(engine.isPaused && engine.isPaused())) {
+          playFrom(player.idx);
+        }
+      }, 1500);
+    }
   });
 
   function preview(text, name, emotion) {
@@ -1353,6 +1407,16 @@
     $('pPrev').addEventListener('click', function () { step(-1); });
     $('pNext').addEventListener('click', function () { step(1); });
     $('pSpeed').addEventListener('change', function () { state.settings.speed = +this.value; save(); toast('속도 ' + this.value + '× (다음 줄부터 적용)'); });
+    if ($('chkBg')) {
+      $('chkBg').checked = state.settings.bgKeep !== false;
+      $('chkBg').addEventListener('change', function () {
+        state.settings.bgKeep = this.checked; saveNow();
+        if (this.checked) { if (player.state === 'playing') bgStart(); toast('백그라운드 재생 유지를 켰어요.'); }
+        else { bgStop(); toast('백그라운드 재생 유지를 껐어요.'); }
+        bgSync();
+      });
+    }
+    setupMediaSession();
     $('chkContinue').addEventListener('change', function () {
       var s = series(); if (s) { s.continueNext = this.checked; touch(); }
     });

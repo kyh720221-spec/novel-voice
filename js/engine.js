@@ -51,16 +51,24 @@
       u.pitch = clamp(o.pitch == null ? 1 : o.pitch, 0, 2);
       u.rate = clamp(o.rate == null ? 1 : o.rate, 0.1, 4);
       u.volume = clamp(o.volume == null ? 1 : o.volume, 0, 1);
-      var done = false, timer = null;
+      var done = false, timer = null, startedAt = Date.now(), pausedMs = 0, pauseAt = 0, extensions = 0;
       var limit = Math.max(3000, (text.length * 380) / Math.max(u.rate, 0.3) + 4000);
-      function arm() {
+      function arm(ms) {
         clearTimeout(timer);
-        timer = setTimeout(function () {
-          if (done) return;
-          if (self.paused) { arm(); return; }        // 일시정지 중에는 기다림
-          try { self.synth.cancel(); } catch (e) {}
-          finish({ timeout: true });                 // onend 가 오지 않는 브라우저 버그 대비
-        }, limit);
+        timer = setTimeout(check, ms == null ? limit : ms);
+      }
+      function check() {
+        if (done) return;
+        if (self.paused) { pauseAt = pauseAt || Date.now(); arm(1000); return; }   // 일시정지 중에는 기다림
+        if (pauseAt) { pausedMs += Date.now() - pauseAt; pauseAt = 0; }
+        // 백그라운드에서 타이머가 늦춰지거나 일찍 불려도 '실제 흐른 시간'으로 판단
+        var elapsed = Date.now() - startedAt - pausedMs;
+        if (elapsed < limit) { arm(limit - elapsed); return; }
+        var speaking = false;
+        try { speaking = !!(self.synth.speaking && !self.synth.paused); } catch (e) {}
+        if (speaking && extensions < 6) { extensions++; arm(Math.max(2000, limit / 2)); return; }  // 아직 읽는 중이면 조금 더 기다림
+        try { self.synth.cancel(); } catch (e) {}
+        finish({ timeout: true });                 // onend 가 오지 않는 브라우저 버그 대비
       }
       function finish(r, err) {
         if (done) return;
@@ -85,6 +93,9 @@
     this.paused = false;
   };
   WebSpeechEngine.prototype.pause = function () { if (this.synth) { this.paused = true; try { this.synth.pause(); } catch (e) {} } };
+  // 백그라운드에서 브라우저가 음성을 멈춰 버렸는지 확인할 때 사용
+  WebSpeechEngine.prototype.isPaused = function () { return this.paused; };
+  WebSpeechEngine.prototype.isSpeaking = function () { try { return !!(this.synth && (this.synth.speaking || this.synth.pending)); } catch (e) { return false; } };
   WebSpeechEngine.prototype.resume = function () { if (this.synth) { this.paused = false; try { this.synth.resume(); } catch (e) {} } };
 
   /* 개발/테스트용 가짜 엔진 (주소 뒤에 ?mock=1). 실제 소리는 나지 않습니다. */
