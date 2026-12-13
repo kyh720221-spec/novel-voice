@@ -1,5 +1,5 @@
 /* 서비스 워커: 오프라인 사용. 정적 파일을 고치면 CACHE_VERSION 을 올려 주세요. */
-const CACHE_VERSION = 'nv-v3';
+const CACHE_VERSION = 'nv-v4';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'manual.html', 'js/sample.js', 'js/analyzer.js', 'js/engine.js', 'js/readers.js', 'js/zipread.js', 'js/app.js', 'js/cloud.js',

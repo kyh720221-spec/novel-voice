@@ -252,7 +252,102 @@
         });
       }
     });
-    return { lines: lines, characters: charactersOf(lines) };
+    return { lines: lines, characters: charactersOf(lines), genders: detectGenders(text, lines) };
+  }
+
+
+  /* ---------- 인물 성별 추정 ---------- */
+  // 이름(호칭) 자체가 성별을 알려 주는 경우
+  var MALE_NAME = /^(남자|사내|소년|노인|할아버지|할아버님|아버지|아빠|아버님|형|오빠|아저씨|남편|왕자|장로|대협|도령|공자|총각|청년|어르신|영감|노부|아들|삼촌|고모부|외삼촌|임금|황제|국왕|나리|대감|선비|검객|협객|무사|장군|도사|스님|중년|수호|사부|사형|형제)$/;
+  var FEMALE_NAME = /^(여자|여인|소녀|할머니|할머님|어머니|엄마|어머님|누나|언니|아줌마|아주머니|아가씨|아내|공주|낭자|여주|여주인공|소저|부인|마님|사모님|따님|딸|누님|황후|왕비|여왕|선녀|무녀|처녀|아씨|며느리|고모|이모|여협|마녀|소저|낭자님|소녀님)$/;
+  // 지문 속 성별 단서 낱말 (앞뒤 경계는 따로 확인)
+  var MALE_CUE = ['남자', '사내', '소년', '노인', '할아버지', '아버지', '아빠', '아버님', '아저씨', '남편', '왕자', '장로', '대협', '도령', '공자', '총각', '청년', '어르신', '영감', '아들', '사부'];
+  var FEMALE_CUE = ['여자', '여인', '소녀', '할머니', '어머니', '엄마', '어머님', '아줌마', '아주머니', '아가씨', '아내', '공주', '낭자', '여주', '소저', '부인', '마님', '사모님', '딸', '누님', '여왕', '왕비', '선녀', '처녀'];
+  var CUE_TAIL = '(?=이|가|은|는|을|를|의|도|와|과|처럼|에게|께서|였|이었|다|로|[,.!?"”」』\\s]|$)';
+  var MALE_CUE_RE = new RegExp('(?:^|[^가-힣])(' + MALE_CUE.join('|') + ')' + CUE_TAIL, 'g');
+  var FEMALE_CUE_RE = new RegExp('(?:^|[^가-힣])(' + FEMALE_CUE.join('|') + ')' + CUE_TAIL, 'g');
+  var MALE_PRO = /(?:^|[^가-힣])그(?:가|는|를|의|에게|도|만|와|는요)(?![가-힣])/;
+  var FEMALE_PRO = /(?:^|[^가-힣])그녀(?:가|는|를|의|에게|도|만|와)?(?![가-힣])/;
+
+  function escRe(x) { return x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function nameRe(name) {
+    return new RegExp('(?:^|[^가-힣])' + escRe(name) + '(?:이(?![가-힣])|가|은|는|을|를|의|도|와|과|에게|한테|께서|씨|님|야|아)?(?![가-힣])', 'g');
+  }
+  function countRe(str, re) { var n = 0; re.lastIndex = 0; while (re.exec(str)) { n++; if (re.lastIndex === 0) break; } return n; }
+  function stripQuotes(str) { return str.replace(/“[^“”]*”|"[^"\n]*"|「[^「」]*」|『[^『』]*』/g, ' '); }
+
+  function detectGenders(text, lines) {
+    var names = charactersOf(lines), out = {};
+    var score = {};
+    names.forEach(function (n) { score[n] = { m: 0, f: 0 }; });
+    var pars = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(function (p) { return p.trim(); }).filter(Boolean);
+    // 지문(따옴표 밖)만 모은 문장들, 문단 순서 유지
+    var sents = [];
+    pars.forEach(function (par) {
+      var narr = stripQuotes(par);
+      sentences(narr).forEach(function (sn) { if (sn.trim()) sents.push(sn); });
+      sents.push('|');
+    });
+    names.forEach(function (name) {
+      var sc = score[name];
+      if (MALE_NAME.test(name)) { sc.m += 6; return; }
+      if (FEMALE_NAME.test(name)) { sc.f += 6; return; }
+      var nre = nameRe(name);
+      var lastSubj = null; // 앞 문장에서 주어였던 인물
+      sents.forEach(function (sn) {
+        if (sn === '|') { lastSubj = null; return; }
+        nre.lastIndex = 0;
+        var hits = []; var mm;
+        while ((mm = nre.exec(sn))) hits.push(mm.index + mm[0].indexOf(name));
+        if (hits.length) {
+          // 1) 이름 바로 앞의 꾸밈말: "소년 도현", "소녀 하윤"
+          hits.forEach(function (pos) {
+            var pre = sn.slice(Math.max(0, pos - 8), pos);
+            var pm = pre.match(/(?:^|[^가-힣])([가-힣]{2,4})\s+$/);
+            if (pm) {
+              if (MALE_NAME.test(pm[1]) || MALE_CUE.indexOf(pm[1]) >= 0) sc.m += 3;
+              else if (FEMALE_NAME.test(pm[1]) || FEMALE_CUE.indexOf(pm[1]) >= 0) sc.f += 3;
+            }
+          });
+          // 2) 이름 뒤 "~라는/~인 소녀", "~은 남자였다", 또는 이름 근처의 성별 단서
+          var first = hits[0];
+          var post = sn.slice(first + name.length, first + name.length + 40);
+          var rel = post.match(/^\s*(?:이|가|은|는)?\s*(?:라는|이란|인|이라는|였던|이었던|같은)\s*([가-힣]{2,4})/);
+          var isSub = post.match(/^\s*(?:이|가|은|는|도)?\s*(?:한\s*)?([가-힣]{2,4}?)(?:였|이었|다|이다|이지|였다)/);
+          [rel && rel[1], isSub && isSub[1]].forEach(function (w) {
+            if (!w) return;
+            if (MALE_NAME.test(w)) sc.m += 3; else if (FEMALE_NAME.test(w)) sc.f += 3;
+          });
+          // 3) 같은 문장에 다른 인물이 없을 때만: 문장 주어가 이 인물이면 성별 낱말·대명사를 이 인물 것으로 봄
+          var subj = findSubject(sn);
+          var others = names.filter(function (o) { return o !== name && nameRe(o).test(sn); });
+          if (subj && subj.name === name && !others.length) {
+            var rest = sn;
+            sc.m += countRe(rest, new RegExp(MALE_CUE_RE.source, 'g')) * 1.5;
+            sc.f += countRe(rest, new RegExp(FEMALE_CUE_RE.source, 'g')) * 1.5;
+            if (MALE_PRO.test(rest)) sc.m += 1;
+            if (FEMALE_PRO.test(rest)) sc.f += 1;
+          }
+          lastSubj = subj && subj.name ? subj.name : (hits.length ? name : lastSubj);
+          return;
+        }
+        // 4) 이름이 없는 문장: "그는/그녀는" → 앞 문장의 주어
+        var subj2 = findSubject(sn);
+        if (subj2 && subj2.pronoun && lastSubj === name) {
+          if (MALE_PRO.test(sn)) sc.m += 2;
+          if (FEMALE_PRO.test(sn)) sc.f += 2;
+        } else if (subj2 && subj2.name) {
+          lastSubj = subj2.name;
+        } else if (!subj2) {
+          // 주어 없는 문장도 앞 주어를 이어 봄 (그대로 유지)
+        }
+      });
+    });
+    names.forEach(function (n) {
+      var sc = score[n];
+      out[n] = sc.m > sc.f && sc.m >= 1.5 ? 'm' : sc.f > sc.m && sc.f >= 1.5 ? 'f' : '';
+    });
+    return out;
   }
 
   function splitNarration(t) {
@@ -280,5 +375,6 @@
   NV.analyze = analyze;
   NV.guessEmotion = guessEmotion;
   NV.charactersOf = charactersOf;
+  NV.detectGenders = detectGenders;
   NV._sentences = sentences;
 })();

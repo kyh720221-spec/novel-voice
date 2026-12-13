@@ -93,10 +93,19 @@
     this._t = null; this._res = null; this.paused = false;
   }
   MockEngine.prototype.getVoices = function () {
+    var femaleOnly = /[?&]mock=femaleonly/.test(location.search || '');
+    if (femaleOnly) {
+      return [
+        { voiceURI: 'mock-ko-google', name: 'Google 한국어', lang: 'ko-KR', localService: false },
+        { voiceURI: 'mock-ko-heami', name: 'Microsoft Heami - Korean (Korea)', lang: 'ko-KR', localService: true }
+      ];
+    }
     return [
-      { voiceURI: 'mock-ko-1', name: 'Google 한국어', lang: 'ko-KR', localService: false },
-      { voiceURI: 'mock-ko-2', name: 'Microsoft SunHi Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
-      { voiceURI: 'mock-ko-3', name: 'Microsoft InJoon Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
+      { voiceURI: 'mock-ko-google', name: 'Google 한국어', lang: 'ko-KR', localService: false },
+      { voiceURI: 'mock-ko-sunhi', name: 'Microsoft SunHi Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
+      { voiceURI: 'mock-ko-injoon', name: 'Microsoft InJoon Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
+      { voiceURI: 'mock-ko-hyunsu', name: 'Microsoft Hyunsu Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
+      { voiceURI: 'mock-ko-seohyeon', name: 'Microsoft SeoHyeon Online (Natural) - Korean (Korea)', lang: 'ko-KR', localService: false },
       { voiceURI: 'mock-en', name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US', localService: false }
     ];
   };
@@ -121,7 +130,7 @@
     list: function () { return Object.keys(registry).map(function (k) { return registry[k]; }); }
   };
   var q = (location.search || '');
-  if (/[?&]mock=1/.test(q)) { NV.engines.register(new MockEngine()); }
+  if (/[?&]mock=(1|femaleonly)/.test(q)) { NV.engines.register(new MockEngine()); }
   NV.engines.register(new WebSpeechEngine());
 
   /* ---------- 문장 분할 (Chrome 의 긴 문장 끊김 방지) ---------- */

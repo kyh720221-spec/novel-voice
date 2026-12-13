@@ -42,9 +42,19 @@
     '아이': { pitch: 1.65, rate: 1.10, gender: 'f' },
     '노인': { pitch: 0.72, rate: 0.80, gender: 'm' }
   };
-  var VOICE_KO = { SunHi: '선히', InJoon: '인준', Hyunsu: '현수', Heami: '해미', Yuna: '유나', Seoyeon: '서연', Sora: '소라', Jimin: '지민', Minsu: '민수', Narae: '나래' };
-  var FEMALE_RE = /sunhi|heami|yuna|seoyeon|sora|jimin|narae|female|여/i;
-  var MALE_RE = /injoon|hyunsu|minsu|male|남/i;
+  var VOICE_KO = {
+    SunHi: '선히', InJoon: '인준', Hyunsu: '현수', BongJin: '봉진', GookMin: '국민', Heami: '해미', JiMin: '지민',
+    SeoHyeon: '서현', SoonBok: '순복', YuJin: '유진', Yuna: '유나', Seoyeon: '서연', Sora: '소라', Jimin: '지민', Minsu: '민수', Narae: '나래'
+  };
+  // 음성 이름/식별자에 들어 있는 목소리 이름 → 성별 (Microsoft Edge·Windows, Apple, Android/Google)
+  var VOICE_GENDER = {
+    injoon: 'm', hyunsu: 'm', bongjin: 'm', gookmin: 'm', minsu: 'm',
+    sunhi: 'f', heami: 'f', jimin: 'f', seohyeon: 'f', soonbok: 'f', yujin: 'f', yuna: 'f', sora: 'f', narae: 'f', seoyeon: 'f'
+  };
+  var ANDROID_MALE_RE = /ko[-_]kr[-_]x[-_](kod|koe)(?![a-z])/i;
+  var ANDROID_FEMALE_RE = /ko[-_]kr[-_]x[-_](ism|koc|kob)(?![a-z])/i;
+  var FEMALE_RE = /female|여성|여자/i;
+  var MALE_RE = /(^|[^a-z])male|남성|남자/i;
   var SKIP_FILE = /(?:^|\/)(?:__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(?:\/|$)/i;
 
   var state = { version: 2, series: [], currentSeriesId: null, currentEpisodeId: null, settings: defaultSettings() };
@@ -234,17 +244,41 @@
     var idx = Object.keys(s.cast).length;
     var n = name === NARRATOR ? 0 : name === UNKNOWN ? 2 : Math.max(1, idx);
     var pal = name === NARRATOR ? { pitch: 1.0, rate: 1.0 } : PALETTE[n % PALETTE.length];
-    return { order: idx, voiceURI: '', pitch: pal.pitch, rate: pal.rate, volume: 0.9, preset: '' };
+    return { order: idx, voiceURI: '', pitch: pal.pitch, rate: pal.rate, volume: 0.9, preset: '', gender: '', genderUser: false, tuned: false };
   }
   function ensureCast(s, name) {
     if (!s.cast) s.cast = {};
     if (!s.cast[name]) s.cast[name] = newCastEntry(s, name);
     return s.cast[name];
   }
-  function mergeCast(s, lines) {
+  function mergeCast(s, lines, genders) {
     if (!s.cast) s.cast = {};
     ensureCast(s, NARRATOR);
     (lines || []).forEach(function (l) { if (l.speaker) ensureCast(s, l.speaker); });
+    if (genders) {
+      Object.keys(genders).forEach(function (n) {
+        var c = s.cast[n];
+        if (c && !c.genderUser && !c.gender && genders[n]) c.gender = genders[n];
+      });
+    }
+    applyGenderDefaults(s);
+  }
+  // 예전 저장본: gender 칸이 없으면 회차 원문을 다시 분석해 채움
+  function backfillGenders(st) {
+    (st.series || []).forEach(function (s) {
+      if (!s.cast) return;
+      var need = Object.keys(s.cast).some(function (n) { return s.cast[n] && s.cast[n].gender === undefined; });
+      if (!need) return;
+      Object.keys(s.cast).forEach(function (n) { if (s.cast[n].gender === undefined) { s.cast[n].gender = ''; s.cast[n].genderUser = false; } });
+      (s.episodes || []).forEach(function (ep) {
+        var text = ep.text;
+        if (!text && ep.lines) text = ep.lines.map(function (l) { return l.k === 'd' ? '"' + l.text + '"' : l.text; }).join('\n');
+        if (!text) return;
+        var g = {};
+        try { g = NV.analyze(text).genders || {}; } catch (e) {}
+        Object.keys(g).forEach(function (n) { var c = s.cast[n]; if (c && !c.genderUser && !c.gender && g[n]) c.gender = g[n]; });
+      });
+    });
   }
   function colorOf(name) {
     var s = series(); var o = s && s.cast[name] ? s.cast[name].order : 0;
@@ -265,7 +299,11 @@
 
   /* ---------- 음성 ---------- */
   var voices = [];
-  function refreshVoices() { voices = engine.getVoices(); renderCastIfVisible(); fillEpSelects(); }
+  function refreshVoices() {
+    voices = engine.getVoices();
+    state.series.forEach(applyGenderDefaults);
+    renderCastIfVisible(); fillEpSelects();
+  }
   function isKo(v) { return /^ko([-_]|$)/i.test(v.lang || '') || /korean|한국/i.test(v.name || ''); }
   function isNatural(v) { return /natural/i.test(v.name || ''); }
   function koVoices() {
@@ -278,21 +316,82 @@
     var label = ko ? ko + ' (' + base + ')' : base;
     if (/^Google/i.test(n)) label = n;
     var tags = [];
+    var g = genderLabel(genderOf(v));
+    if (g) tags.push(g === '남성' ? '♂남성' : '♀여성');
     if (isNatural(v)) tags.push('✨자연음');
     if (v.localService === false) tags.push('온라인');
     return label + (tags.length ? ' · ' + tags.join(' ') : '') + ' [' + (v.lang || '?') + ']';
   }
-  function genderOf(v) { var n = v.name || ''; return FEMALE_RE.test(n) ? 'f' : MALE_RE.test(n) ? 'm' : ''; }
+  function genderOf(v) {
+    if (!v) return '';
+    var id = (v.name || '') + ' ' + (v.voiceURI || '');
+    if (ANDROID_MALE_RE.test(id)) return 'm';
+    if (ANDROID_FEMALE_RE.test(id)) return 'f';
+    var words = id.toLowerCase().split(/[^a-z]+/);
+    for (var i = 0; i < words.length; i++) if (VOICE_GENDER[words[i]]) return VOICE_GENDER[words[i]];
+    var ko = (v.name || '');
+    var keys = Object.keys(VOICE_KO);
+    for (var j = 0; j < keys.length; j++) {
+      if (ko.indexOf(VOICE_KO[keys[j]]) >= 0 && VOICE_GENDER[keys[j].toLowerCase()]) return VOICE_GENDER[keys[j].toLowerCase()];
+    }
+    if (FEMALE_RE.test(id)) return 'f';
+    if (MALE_RE.test(id)) return 'm';
+    return '';
+  }
+  function genderLabel(g) { return g === 'm' ? '남성' : g === 'f' ? '여성' : ''; }
+
+  /* ---------- 성별에 맞춘 목소리 ---------- */
+  var NATURAL_OFFSETS = [1.0, 0.97, 1.03, 0.96, 1.04];
+  var FALLBACK_PITCH = { m: 0.72, f: 1.25 };
+  function poolOf(g) { return koVoices().filter(function (v) { return genderOf(v) === g; }); }
+  function isAutoCast(c) { return !!c && !c.voiceURI && !c.preset && !c.tuned; }
+  // 같은 성별 인물들 사이에서 몇 번째인지 (서로 다른 목소리를 돌아가며 쓰기 위해)
+  function genderIndex(s, name) {
+    var c = s.cast[name]; if (!c || !c.gender) return 0;
+    var same = castNames(s).filter(function (n) { return n !== NARRATOR && s.cast[n].gender === c.gender; });
+    var i = same.indexOf(name);
+    return i < 0 ? 0 : i;
+  }
+  function genderPlan(s, name) {
+    // {voice, pitch, fallback} : 이 인물의 성별로 자동 배정할 목소리와 높낮이
+    var c = s.cast[name];
+    if (!c || !c.gender || name === NARRATOR) return null;
+    var k = genderIndex(s, name);
+    var pool = poolOf(c.gender);
+    if (pool.length) return { voice: pool[k % pool.length], pitch: NATURAL_OFFSETS[k % NATURAL_OFFSETS.length], rate: c.gender === 'm' && /노인|할아버/.test(name) ? 0.9 : 1, fallback: false };
+    var ko = koVoices();
+    var list = ko.length ? ko : voices;
+    if (!list.length) return { voice: null, pitch: FALLBACK_PITCH[c.gender], rate: 1, fallback: true };
+    // 같은 성별 진짜 목소리가 없으면: 성별 미상 음성을 먼저, 없으면 반대 성별 음성을 높낮이로 보정
+    var unk = ko.filter(function (v) { return !genderOf(v); });
+    var use = unk.length ? unk : list;
+    return { voice: use[k % use.length], pitch: FALLBACK_PITCH[c.gender], rate: c.gender === 'm' ? 0.95 : 1, fallback: true };
+  }
+  // 아직 손대지 않은 자동 배역에 성별 기본 높낮이를 저장 (화면의 슬라이더와 실제 소리가 같도록)
+  function applyGenderDefaults(s) {
+    if (!s || !s.cast || !voices.length) return;
+    castNames(s).forEach(function (n) {
+      var c = s.cast[n];
+      if (!isAutoCast(c) || !c.gender || n === NARRATOR) return;
+      var pl = genderPlan(s, n);
+      if (pl) { c.pitch = pl.pitch; c.rate = pl.rate; }
+    });
+  }
   function resolveVoice(name) {
     var s = series(); var c = s && s.cast[name];
     if (c && c.voiceURI) {
       var v = voices.filter(function (x) { return x.voiceURI === c.voiceURI; })[0];
       if (v) return v;
     }
+    if (c && c.gender && s && name !== NARRATOR) {
+      var pl = genderPlan(s, name);
+      if (pl && pl.voice) return pl.voice;
+    }
     var list = koVoices();
     if (!list.length) list = voices;
     if (!list.length) return null;
     var idx = c ? c.order : 0;
+    // 성별을 모르는 인물은 성별이 번갈아 들리도록: 미상 → 그대로 순서
     return list[idx % list.length];
   }
   function paramsFor(name, emotion, speedMul) {
@@ -360,7 +459,7 @@
     w.text = text;
     var res = NV.analyze(text);
     w.lines = res.lines; w.pos = 0; w.edited = false;
-    mergeCast(s, w.lines);
+    mergeCast(s, w.lines, res.genders);
     player.idx = 0;
     remember(); touch(); updateTop();
     var nd = w.lines.filter(function (l) { return l.k === 'd'; }).length;
@@ -626,7 +725,11 @@
     var auto = resolveVoice(name);
     var other = voices.filter(function (v) { return !isKo(v); });
     var h = '<option value="">자동' + (auto ? ' → ' + esc(friendly(auto).replace(/\s*\[.*\]$/, '')) : '') + '</option>';
-    if (ko.length) h += '<optgroup label="한국어 음성">' + ko.map(function (v) { return opt(v, sel); }).join('') + '</optgroup>';
+    var groups = [['m', '한국어 남성 음성'], ['f', '한국어 여성 음성'], ['', '한국어 음성 (성별 미상)']];
+    groups.forEach(function (gp) {
+      var vs = ko.filter(function (v) { return genderOf(v) === gp[0]; });
+      if (vs.length) h += '<optgroup label="' + gp[1] + '">' + vs.map(function (v) { return opt(v, sel); }).join('') + '</optgroup>';
+    });
     if (other.length) h += '<optgroup label="기타 언어 음성">' + other.map(function (v) { return opt(v, sel); }).join('') + '</optgroup>';
     return h;
   }
@@ -642,16 +745,32 @@
     if (!engine.available) { note.hidden = false; note.textContent = '이 브라우저는 음성 읽기를 지원하지 않아요. Chrome, Edge, Safari 최신 버전에서 열어 주세요.'; }
     else if (!voices.length) { note.hidden = false; note.textContent = '음성 목록을 불러오는 중이에요. 잠시 후에도 비어 있다면 기기의 텍스트 음성 변환(TTS) 설정을 확인해 주세요.'; }
     else if (!ko.length) { note.hidden = false; note.textContent = '이 기기에서 한국어 음성을 찾지 못했어요. 기기 설정에서 한국어 음성을 설치하거나 Microsoft Edge로 열어 보세요. (설명서 참고)'; }
-    else note.hidden = true;
+    else {
+      var miss = [];
+      if (!poolOf('m').length) miss.push('m');
+      if (!poolOf('f').length) miss.push('f');
+      if (miss.length) {
+        var who = miss.length === 2 ? '남성과 여성' : miss[0] === 'm' ? '남성' : '여성';
+        var how = miss.length === 2 ? '높낮이만 바꿔서' : miss[0] === 'm' ? '여성 목소리의 높낮이만 낮춰' : '남성 목소리의 높낮이만 높여';
+        note.hidden = false;
+        note.innerHTML = '지금 브라우저에는 한국어 <b>' + who + ' 음성</b>이 없어서 ' + how + ' 읽고 있어요. ' +
+          'PC에서는 <b>Microsoft Edge</b>로 열면 인준·현수(남성)와 선히·서현(여성) 무료 자연음으로 남녀가 확실히 구분돼요!' +
+          '<div style="margin-top:8px"><button type="button" class="btn secondary small" id="btnCopyAppUrl">📋 앱 주소 복사 (Edge에서 열기)</button></div>';
+      } else note.hidden = true;
+    }
     var names = castNames(s);
     $('castList').innerHTML = names.map(function (n) {
       var c = s.cast[n], cnt = countLines(s, n), fixed = n === NARRATOR || n === UNKNOWN;
       var emoOpts = EMOTIONS.map(function (e) { return '<option>' + e + '</option>'; }).join('');
       return '<div class="card cast" data-n="' + esc(n) + '" style="--c:' + colorOf(n) + '">' +
         '<div class="head"><input type="text" class="nm" value="' + esc(n) + '"' + (fixed ? ' readonly' : '') + ' aria-label="이름"><span class="cnt">시리즈 ' + cnt + '줄</span></div>' +
+        (n === NARRATOR ? '' : '<div class="grow"><span class="glbl">성별</span><div class="seg" role="group" aria-label="성별">' +
+          '<button type="button" class="segb m' + (c.gender === 'm' ? ' on' : '') + '" data-gender="m" aria-pressed="' + (c.gender === 'm') + '">♂ 남성</button>' +
+          '<button type="button" class="segb f' + (c.gender === 'f' ? ' on' : '') + '" data-gender="f" aria-pressed="' + (c.gender === 'f') + '">♀ 여성</button>' +
+          '</div>' + (c.gender ? (c.genderUser ? '' : '<span class="gauto">자동 추정</span>') : '<span class="gauto">모름 · 골라 주세요</span>') + '</div>') +
         '<label class="lbl">목소리</label><select class="vo">' + voiceOptions(c.voiceURI, n) + '</select>' +
         slider('pitch', '높낮이', 0.3, 2, 0.05, c.pitch) + slider('rate', '속도', 0.5, 2, 0.05, c.rate) + slider('volume', '음량', 0.1, 1, 0.05, c.volume) +
-        '<div class="presets">' + Object.keys(PRESETS).map(function (p) { return '<button type="button" class="chip" data-preset="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
+        '<div class="presets"><span class="glbl">말투</span>' + ['아이', '노인'].map(function (p) { return '<button type="button" class="chip' + (c.preset === p ? ' on' : '') + '" data-preset="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
         '<div class="actions"><button type="button" class="btn primary small b-prev">🔊 미리듣기</button><select class="pe" aria-label="미리듣기 감정">' + emoOpts + '</select>' +
         (!fixed && cnt === 0 ? '<button type="button" class="btn danger small b-rm">삭제</button>' : '') + '</div></div>';
     }).join('');
@@ -660,14 +779,14 @@
     var card = e.target.closest('.cast'); if (!card) return;
     var s = series(), n = card.dataset.n, c = s.cast[n];
     if (e.target.type === 'range') {
-      var k = e.target.dataset.k; c[k] = parseFloat(e.target.value); c.preset = '';
+      var k = e.target.dataset.k; c[k] = parseFloat(e.target.value); c.preset = ''; c.tuned = true;
       e.target.nextElementSibling.textContent = fmt2(c[k]); touch();
     }
   }
   function onCastChange(e) {
     var card = e.target.closest('.cast'); if (!card) return;
     var s = series(), n = card.dataset.n, c = s.cast[n];
-    if (e.target.classList.contains('vo')) { c.voiceURI = e.target.value; touch(); }
+    if (e.target.classList.contains('vo')) { c.voiceURI = e.target.value; c.tuned = !!c.voiceURI ? c.tuned : c.tuned; touch(); }
     else if (e.target.classList.contains('nm') && !e.target.readOnly) {
       var nn = e.target.value.trim();
       if (!nn || nn === n || nn === NARRATOR) { e.target.value = n; return; }
@@ -677,15 +796,44 @@
       touch(); renderCast(); if (currentTab === 'script') renderScript();
     }
   }
+  function setCastGender(s, n, g) {
+    var c = s.cast[n];
+    c.gender = g; c.genderUser = true; c.voiceURI = ''; c.preset = ''; c.tuned = false;
+    applyGenderDefaults(s);
+    var pl = genderPlan(s, n);
+    if (pl) { c.pitch = pl.pitch; c.rate = pl.rate; }
+    touch(); renderCast();
+    var who = g === 'm' ? '남성' : '여성';
+    if (pl && pl.fallback && voices.length) toast('이 브라우저에는 한국어 ' + who + ' 음성이 없어서 높낮이를 ' + (g === 'm' ? '낮춰' : '높여') + ' 맞췄어요. Edge에서는 진짜 ' + who + ' 목소리로 들을 수 있어요.');
+    else toast(n + ' → ' + who + ' 목소리로 바꿨어요.');
+    preview('안녕하세요, 저는 ' + n + '입니다.', n, '기본');
+  }
+
+  function copyAppUrl() {
+    var url = location.origin + location.pathname;
+    var done = function (ok) { toast(ok ? '앱 주소를 복사했어요. Edge 주소창에 붙여 넣고 열어 보세요.' : '복사하지 못했어요. 주소창의 주소를 길게 눌러 복사해 주세요.'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { done(true); }, function () { done(false); });
+    else done(false);
+  }
+
   function onCastClick(e) {
     var card = e.target.closest('.cast'); if (!card) return;
     var s = series(), n = card.dataset.n, c = s.cast[n];
+    var gBtn = e.target.closest('[data-gender]');
+    if (gBtn) {
+      setCastGender(s, n, gBtn.dataset.gender);
+      return;
+    }
     var pBtn = e.target.closest('[data-preset]');
     if (pBtn) {
       var p = PRESETS[pBtn.dataset.preset];
-      c.pitch = p.pitch; c.rate = p.rate; c.preset = pBtn.dataset.preset;
-      var pick = koVoices().filter(function (v) { return genderOf(v) === p.gender; })[0];
-      if (pick) c.voiceURI = pick.voiceURI;
+      c.rate = p.rate; c.preset = pBtn.dataset.preset; c.voiceURI = '';
+      if (pBtn.dataset.preset === '노인' && !c.gender) { c.gender = 'm'; }
+      applyGenderDefaults(s);
+      var pl = c.gender ? genderPlan(s, n) : null;
+      var base = pl && !pl.fallback ? pl.pitch : 1;
+      c.pitch = pBtn.dataset.preset === '아이' ? Math.min(1.7, base * 1.45) : Math.max(0.5, base * 0.78);
+      if (pBtn.dataset.preset === '노인' && pl && pl.fallback) c.pitch = 0.62;
       touch(); renderCast();
       preview(n === NARRATOR ? '안녕하세요, 저는 나레이터입니다.' : '안녕하세요, 저는 ' + n + '입니다.', n, '기본');
       return;
@@ -787,7 +935,7 @@
         ep.text = text;
         var res = NV.analyze(text);
         ep.lines = res.lines; ep.pos = 0;
-        mergeCast(s, ep.lines);
+        mergeCast(s, ep.lines, res.genders);
         s.episodes.push(ep);
         added++;
       } catch (err) {
@@ -1071,7 +1219,7 @@
     var res = NV.analyze(ep.text);
     ep.lines = res.lines; ep.pos = 0; ep.edited = false;
     targetS.cast = {};
-    mergeCast(targetS, ep.lines);
+    mergeCast(targetS, ep.lines, res.genders);
     state.currentEpisodeId = ep.id;
     player.idx = 0; touch(); updateTop();
     toast('샘플 장면을 불러왔어요. ▶ 를 눌러 들어 보세요.');
@@ -1191,6 +1339,7 @@
     $('castList').addEventListener('input', onCastInput);
     $('castList').addEventListener('change', onCastChange);
     $('castList').addEventListener('click', onCastClick);
+    $('voiceNote').addEventListener('click', function (e) { if (e.target.closest('#btnCopyAppUrl')) copyAppUrl(); });
     $('emoList').addEventListener('input', onEmoInput);
     $('emoList').addEventListener('click', onEmoClick);
     $('btnEmoReset').addEventListener('click', function () {
@@ -1248,6 +1397,7 @@
 
   function init() {
     load();
+    backfillGenders(state);
     bind();
     applyAccepts();
     setupFolderButton();
