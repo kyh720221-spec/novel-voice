@@ -247,9 +247,10 @@
     ui.el = el;
     return el;
   }
+  function firstConnected() { for (var i = 0; i < order.length; i++) if (getToken(order[i])) return order[i]; return null; }
   function openModal(pid) {
     ensureModal();
-    ui.pid = pid || ui.pid || order[0];
+    ui.pid = pid || ui.pid || firstConnected() || order[0];
     ui.el.hidden = false;
     document.body.classList.add('modal-open');
     render();
@@ -450,7 +451,7 @@
   /* ---------- 시작 ---------- */
   async function init() {
     var btn = $('btnCloud');
-    if (btn) btn.addEventListener('click', function () { openModal(ui.pid || order[0]); });
+    if (btn) btn.addEventListener('click', function () { openModal(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && ui.el && !ui.el.hidden) closeModal(); });
     var r = await handleReturn();
     if (r) {
